@@ -350,17 +350,23 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth()) {
                 if (showEmojiPicker) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf("😈", "🥷", "🕶️", "🐍", "🦂", "🦁", "🐺", "🦅", "👑", "💎", "💰", "🖤", "🤫", "🫡", "🥀", "♠️").forEach { emoji ->
+                        listOf(
+                            "😈", "🥷", "🕶️", "🐍", "🦂", "🦁", "🐺", "🦅",
+                            "👑", "💎", "💰", "🖤", "🤫", "🫡", "🥀", "♠️",
+                            "🕴️", "🕴️🖤💎", "♛🦂🖤"
+                        ).forEach { emoji ->
                             Text(
                                 emoji,
                                 modifier = Modifier.clip(RoundedCornerShape(8.dp))
                                     .clickable { draft += emoji }
-                                    .padding(horizontal = 3.dp, vertical = 7.dp),
-                                fontSize = 21.sp
+                                    .padding(horizontal = 4.dp, vertical = 7.dp),
+                                fontSize = 21.sp,
+                                maxLines = 1
                             )
                         }
                     }
