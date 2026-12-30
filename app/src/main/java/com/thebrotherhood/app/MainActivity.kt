@@ -2,10 +2,13 @@ package com.thebrotherhood.app
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -218,11 +221,38 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
     var selected by remember { mutableStateOf<BrotherhoodMember?>(null) }
     var conversationId by remember { mutableStateOf<String?>(null) }
     var messages by remember { mutableStateOf<List<RemoteMessage>>(emptyList()) }
+    var mediaItems by remember { mutableStateOf<List<RemoteMedia>>(emptyList()) }
     var draft by remember { mutableStateOf("") }
     var showEmojiPicker by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && conversationId != null) {
+            busy = true
+            scope.launch {
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IllegalStateException("Datei konnte nicht gelesen werden.")
+                    }
+                    val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val isImage = mime.startsWith("image/")
+                    if (!isImage && !mime.startsWith("audio/")) throw IllegalArgumentException("Nur Bilder und Audiodateien sind erlaubt.")
+                    withContext(Dispatchers.IO) {
+                        BrotherhoodMediaApi.upload(token, conversationId!!, myUserId!!, selected!!.id,
+                            bytes, if (isImage) "image" else "audio", mime,
+                            "brotherhood-${if (isImage) "bild" else "audio"}.bin",
+                            myPublicKey!!, peerPublicKey!!)
+                    }
+                    mediaItems = withContext(Dispatchers.IO) { BrotherhoodMediaApi.list(token, conversationId!!) }
+                    Toast.makeText(context, "Verschlüsselt hochgeladen 🔒", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    error = e.message ?: "Medien konnten nicht verschlüsselt gesendet werden."
+                } finally { busy = false }
+            }
+        }
+    }
 
     LaunchedEffect(token) {
         busy = true
@@ -262,7 +292,7 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
             Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { if (conversationId != null) { conversationId = null; selected = null; peerPublicKey = null; messages = emptyList() } else onBack() }) {
+            IconButton(onClick = { if (conversationId != null) { conversationId = null; selected = null; peerPublicKey = null; messages = emptyList(); mediaItems = emptyList() } else onBack() }) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück", tint = Gold)
             }
             MafiaCrest(Modifier.size(40.dp))
@@ -347,6 +377,32 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                         }
                     }
                 }
+                items(mediaItems) { media ->
+                    val mine = media.senderId == myUserId
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                        Text(
+                            if (media.kind == "image") "🔒  Bild • ${media.name}" else "🔒  Sprachnachricht • ${media.name}",
+                            color = Gold, fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Panel)
+                                .clickable {
+                                    busy = true
+                                    scope.launch {
+                                        try {
+                                            val bytes = withContext(Dispatchers.IO) {
+                                                BrotherhoodMediaApi.downloadAndDecrypt(token, media, myUserId!!)
+                                            }
+                                            val ext = if (media.kind == "image") "jpg" else "m4a"
+                                            val file = java.io.File(context.cacheDir, "brotherhood-${media.id}.$ext")
+                                            withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                                            Toast.makeText(context, "Datei auf diesem Gerät entschlüsselt: ${file.name}", Toast.LENGTH_LONG).show()
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Entschlüsselung fehlgeschlagen."
+                                        } finally { busy = false }
+                                    }
+                                }.padding(12.dp)
+                        )
+                    }
+                }
             }
             Column(Modifier.fillMaxWidth()) {
                 if (showEmojiPicker) {
@@ -371,6 +427,11 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                             )
                         }
                     }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(enabled = !busy, onClick = { mediaPicker.launch("image/*") }) { Text("＋ BILD", color = Gold, fontSize = 11.sp) }
+                    TextButton(enabled = !busy, onClick = { mediaPicker.launch("audio/*") }) { Text("＋ SPRACHE", color = Gold, fontSize = 11.sp) }
+                    Text("E2E AES-256-GCM", color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterVertically))
                 }
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showEmojiPicker = !showEmojiPicker }) {
