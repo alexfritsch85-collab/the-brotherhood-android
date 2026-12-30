@@ -290,9 +290,13 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                                 error = null
                                 scope.launch {
                                     try {
-                                        val peerKey = BrotherhoodApi.getDevicePublicKey(token, member.id)
-                                        peerPublicKey = peerKey
-                                        BrotherhoodApi.getOrCreateConversation(token, member.id)
+                                        val result = withContext(Dispatchers.IO) {
+                                            val peerKey = BrotherhoodApi.getDevicePublicKey(token, member.id)
+                                            val chatId = BrotherhoodApi.getOrCreateConversation(token, member.id)
+                                            peerKey to chatId
+                                        }
+                                        peerPublicKey = result.first
+                                        conversationId = result.second
                                     } catch (e: Exception) {
                                         error = e.message ?: "Chat konnte nicht geöffnet werden."
                                     } finally {
