@@ -539,6 +539,7 @@ private fun LoginScreen(context: Context, onSignedIn: (String) -> Unit) {
             enabled = !busy && email.contains("@") && password.length >= 6 && (!registering || inviteCode.isNotBlank()),
             onClick = {
                 busy = true
+                if (registering) authPrefs.edit().putString("pending_invite_code", inviteCode.trim().uppercase()).apply()
                 message = if (registering) "Konto wird erstellt …" else "Anmeldung wird geprüft …"
                 executor.execute {
                     var resultToken: String? = null
@@ -565,8 +566,8 @@ private fun LoginScreen(context: Context, onSignedIn: (String) -> Unit) {
                             if (registering) {
                                 if (resultToken != null) {
                                     BrotherhoodApi.redeemInvitation(resultToken!!, inviteCode)
+                                    authPrefs.edit().remove("pending_invite_code").apply()
                                 } else {
-                                    authPrefs.edit().putString("pending_invite_code", inviteCode.trim().uppercase()).apply()
                                     errorText = "Konto erstellt. Bitte bestätige zuerst deine E-Mail. Melde dich danach hier an; dein Einladungscode wird dann eingelöst."
                                 }
                             } else if (resultToken != null) {
@@ -587,6 +588,7 @@ private fun LoginScreen(context: Context, onSignedIn: (String) -> Unit) {
                         }
                         conn.disconnect()
                     } catch (e: Exception) {
+                        resultToken = null
                         errorText = e.message ?: "Verbindung fehlgeschlagen."
                     }
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
