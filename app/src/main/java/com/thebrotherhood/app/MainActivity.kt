@@ -98,7 +98,7 @@ private fun OnlineBrotherhoodScreen(
     var inChat by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val messages = remember { mutableStateListOf<OnlineBrotherhoodApi.Message>() }
-    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadScheduledExecutor() }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
 
     fun loadMessages() {
@@ -128,6 +128,22 @@ private fun OnlineBrotherhoodScreen(
                 mainHandler.post { error = e.message ?: "Verbindung zu Supabase fehlgeschlagen." }
             }
         }
+    }
+    DisposableEffect(inChat, accessStatus) {
+        val poll = if (inChat && accessStatus == "active") {
+            executor.scheduleAtFixedRate({
+                try {
+                    val result = OnlineBrotherhoodApi.loadMessages(token)
+                    mainHandler.post {
+                        messages.clear()
+                        messages.addAll(result)
+                    }
+                } catch (e: Exception) {
+                    mainHandler.post { error = e.message ?: "Chat-Synchronisierung fehlgeschlagen." }
+                }
+            }, 4, 4, java.util.concurrent.TimeUnit.SECONDS)
+        } else null
+        onDispose { poll?.cancel(false) }
     }
     DisposableEffect(Unit) {
         onDispose { executor.shutdown() }
