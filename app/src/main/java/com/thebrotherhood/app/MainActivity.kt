@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -114,7 +116,7 @@ private fun BrotherhoodApp(context: Context) {
                     Icon(Icons.Default.Lock, contentDescription = "Privater Bereich", tint = Gold)
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
-                Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 20.dp)) {
+                Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height(15.dp))
                     Text("DEIN KREIS. DEINE REGELN.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.height(5.dp))
