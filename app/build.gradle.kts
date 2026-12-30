@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 2
-        versionName = "0.2.0"
+        versionName = "0.3.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://xvlbauusqnvvtnprfcdn.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_OTmb76WxO97wenHLuMi9xg_ISbkseCJ\"")
