@@ -2,15 +2,23 @@ package com.thebrotherhood.app
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaRecorder
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -70,6 +78,7 @@ private fun BrotherhoodApp(context: Context) {
     var accessToken by remember { mutableStateOf(authPrefs.getString("access_token", null)) }
     var inChat by remember { mutableStateOf(false) }
     var showInvite by remember { mutableStateOf(false) }
+    var showProfile by remember { mutableStateOf(false) }
 
     if (accessToken.isNullOrBlank()) {
         LoginScreen(
@@ -82,7 +91,7 @@ private fun BrotherhoodApp(context: Context) {
         return
     }
 
-    BackHandler(inChat || showInvite) { if (showInvite) showInvite = false else inChat = false }
+    BackHandler(inChat || showInvite || showProfile) { if (showProfile) showProfile = false else if (showInvite) showInvite = false else inChat = false }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -94,7 +103,9 @@ private fun BrotherhoodApp(context: Context) {
             onSurface = Color(0xFFF4F0E8)
         )
     ) {
-        if (showInvite) {
+        if (showProfile) {
+            ProfileScreen(token = accessToken!!, onBack = { showProfile = false })
+        } else if (showInvite) {
             InviteScreen(token = accessToken!!, onBack = { showInvite = false })
         } else if (inChat) {
             CloudChatScreen(
@@ -182,8 +193,8 @@ private fun BrotherhoodApp(context: Context) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = Blood)
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("SICHERHEIT IM AUFBAU", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("Nachrichten laufen über TLS. Ende-zu-Ende-Verschlüsselung ist noch nicht verfügbar.", color = Muted, fontSize = 10.sp)
+                            Text("ENDE-ZU-ENDE-SCHUTZ FÜR NEUE TEXTE", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("Neue Textnachrichten werden auf dem Gerät verschlüsselt. Bilder und Sprachnachrichten sind noch nicht E2E-geschützt.", color = Muted, fontSize = 10.sp)
                         }
                     }
                 }
@@ -193,7 +204,11 @@ private fun BrotherhoodApp(context: Context) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("BROTHERHOOD • 0.2.0", color = Muted, fontSize = 10.sp)
-                    Icon(Icons.Default.Settings, contentDescription = "Einstellungen folgen", tint = Muted, modifier = Modifier.size(17.dp))
+                    Row(Modifier.clickable { showProfile = true }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Settings, contentDescription = "Profil öffnen", tint = Gold, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("PROFIL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -202,25 +217,88 @@ private fun BrotherhoodApp(context: Context) {
 
 @Composable
 private fun CloudChatScreen(token: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var myPublicKey by remember { mutableStateOf<String?>(null) }
+    var peerPublicKey by remember { mutableStateOf<String?>(null) }
     var myUserId by remember { mutableStateOf<String?>(null) }
     var members by remember { mutableStateOf<List<BrotherhoodMember>>(emptyList()) }
     var selected by remember { mutableStateOf<BrotherhoodMember?>(null) }
     var conversationId by remember { mutableStateOf<String?>(null) }
     var messages by remember { mutableStateOf<List<RemoteMessage>>(emptyList()) }
+    var mediaItems by remember { mutableStateOf<List<RemoteMedia>>(emptyList()) }
     var draft by remember { mutableStateOf("") }
+    var showEmojiPicker by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var voiceFile by remember { mutableStateOf<java.io.File?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    fun beginVoiceRecording() {
+        try {
+            val file = java.io.File(context.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
+            val recorder = MediaRecorder()
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioEncodingBitRate(96000)
+            recorder.setAudioSamplingRate(44100)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            voiceRecorder = recorder
+            voiceFile = file
+            isRecording = true
+            error = null
+        } catch (e: Exception) {
+            voiceRecorder?.release()
+            voiceRecorder = null
+            isRecording = false
+            error = e.message ?: "Sprachaufnahme konnte nicht gestartet werden."
+        }
+    }
+    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) beginVoiceRecording() else error = "Mikrofonberechtigung wurde nicht erteilt."
+    }
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && conversationId != null) {
+            busy = true
+            scope.launch {
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IllegalStateException("Datei konnte nicht gelesen werden.")
+                    }
+                    val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val isImage = mime.startsWith("image/")
+                    if (!isImage && !mime.startsWith("audio/")) throw IllegalArgumentException("Nur Bilder und Audiodateien sind erlaubt.")
+                    withContext(Dispatchers.IO) {
+                        BrotherhoodMediaApi.upload(token, conversationId!!, myUserId!!, selected!!.id,
+                            bytes, if (isImage) "image" else "audio", mime,
+                            "brotherhood-${if (isImage) "bild" else "audio"}.bin",
+                            myPublicKey!!, peerPublicKey!!)
+                    }
+                    mediaItems = withContext(Dispatchers.IO) { BrotherhoodMediaApi.list(token, conversationId!!) }
+                    Toast.makeText(context, "Verschlüsselt hochgeladen 🔒", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    error = e.message ?: "Medien konnten nicht verschlüsselt gesendet werden."
+                } finally { busy = false }
+            }
+        }
+    }
 
     LaunchedEffect(token) {
         busy = true
         try {
             val result = withContext(Dispatchers.IO) {
+                val publicKey = BrotherhoodCrypto.publicKeyBase64(context)
+                BrotherhoodApi.registerDeviceKey(token, publicKey)
                 val me = BrotherhoodApi.currentUserId(token)
-                me to BrotherhoodApi.listMembers(token)
+                Triple(me, BrotherhoodApi.listMembers(token), publicKey)
             }
             myUserId = result.first
             members = result.second
+            myPublicKey = result.third
         } catch (e: Exception) {
             error = e.message ?: "Mitglieder konnten nicht geladen werden."
         } finally {
@@ -232,7 +310,7 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
         val id = conversationId ?: return@LaunchedEffect
         while (isActive) {
             try {
-                val latest = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, id) }
+                val latest = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, id, myUserId ?: throw IllegalStateException("Benutzer-ID fehlt.")) }
                 messages = latest
                 error = null
             } catch (e: Exception) {
@@ -247,14 +325,17 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
             Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { if (conversationId != null) { conversationId = null; selected = null; messages = emptyList() } else onBack() }) {
+            IconButton(onClick = { if (conversationId != null) { conversationId = null; selected = null; peerPublicKey = null; messages = emptyList(); mediaItems = emptyList() } else onBack() }) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück", tint = Gold)
             }
             MafiaCrest(Modifier.size(40.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(selected?.email ?: "DEIN KREIS", color = Gold, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                Text(if (conversationId == null) "PRIVATER MITGLIEDERCHAT" else "VERSCHLÜSSELT? NEIN • TLS-VERBINDUNG", color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
+                Text(if (conversationId == null) "PRIVATER MITGLIEDERCHAT" else "TEXT E2E-VERSCHLÜSSELT • AES-256-GCM", color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
+                if (conversationId != null && peerPublicKey != null) {
+                    Text("Fingerprint prüfen: ${BrotherhoodCrypto.fingerprint(peerPublicKey!!)}", color = Gold, fontSize = 7.sp)
+                }
             }
             Icon(Icons.Default.Lock, contentDescription = "TLS-geschützte Verbindung", tint = Gold)
         }
@@ -281,9 +362,13 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                                 error = null
                                 scope.launch {
                                     try {
-                                        conversationId = withContext(Dispatchers.IO) {
-                                            BrotherhoodApi.getOrCreateConversation(token, member.id)
+                                        val result = withContext(Dispatchers.IO) {
+                                            val peerKey = BrotherhoodApi.getDevicePublicKey(token, member.id)
+                                            val chatId = BrotherhoodApi.getOrCreateConversation(token, member.id)
+                                            peerKey to chatId
                                         }
+                                        peerPublicKey = result.first
+                                        conversationId = result.second
                                     } catch (e: Exception) {
                                         error = e.message ?: "Chat konnte nicht geöffnet werden."
                                     } finally {
@@ -325,27 +410,121 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                         }
                     }
                 }
+                items(mediaItems) { media ->
+                    val mine = media.senderId == myUserId
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                        Text(
+                            if (media.kind == "image") "🔒  Bild • ${media.name}" else "🔒  Sprachnachricht • ${media.name}",
+                            color = Gold, fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Panel)
+                                .clickable {
+                                    busy = true
+                                    scope.launch {
+                                        try {
+                                            val bytes = withContext(Dispatchers.IO) {
+                                                BrotherhoodMediaApi.downloadAndDecrypt(token, media, myUserId!!)
+                                            }
+                                            val ext = if (media.kind == "image") "jpg" else "m4a"
+                                            val file = java.io.File(context.cacheDir, "brotherhood-${media.id}.$ext")
+                                            withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                                            Toast.makeText(context, "Datei auf diesem Gerät entschlüsselt: ${file.name}", Toast.LENGTH_LONG).show()
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Entschlüsselung fehlgeschlagen."
+                                        } finally { busy = false }
+                                    }
+                                }.padding(12.dp)
+                        )
+                    }
+                }
             }
-            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = draft, onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
-                    shape = RoundedCornerShape(14.dp), maxLines = 4,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
-                        focusedTextColor = Color.White, unfocusedTextColor = Color.White
+            Column(Modifier.fillMaxWidth()) {
+                if (showEmojiPicker) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(
+                            "😈", "🥷", "🕶️", "🐍", "🦂", "🦁", "🐺", "🦅",
+                            "👑", "💎", "💰", "🖤", "🤫", "🫡", "🥀", "♠️",
+                            "🕴️", "🕴️🖤💎", "♛🦂🖤"
+                        ).forEach { emoji ->
+                            Text(
+                                emoji,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .clickable { draft += emoji }
+                                    .padding(horizontal = 4.dp, vertical = 7.dp),
+                                fontSize = 21.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(enabled = !busy, onClick = { mediaPicker.launch("image/*") }) { Text("＋ BILD", color = Gold, fontSize = 11.sp) }
+                    TextButton(enabled = !busy, onClick = {
+                        if (!isRecording) {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginVoiceRecording()
+                            else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            try {
+                                voiceRecorder?.stop()
+                                voiceRecorder?.release()
+                                voiceRecorder = null
+                                isRecording = false
+                                val file = voiceFile ?: throw IllegalStateException("Aufnahme fehlt.")
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                                        withContext(Dispatchers.IO) {
+                                            BrotherhoodMediaApi.upload(token, conversationId!!, myUserId!!, selected!!.id,
+                                                bytes, "audio", "audio/mp4", file.name, myPublicKey!!, peerPublicKey!!)
+                                        }
+                                        mediaItems = withContext(Dispatchers.IO) { BrotherhoodMediaApi.list(token, conversationId!!) }
+                                        Toast.makeText(context, "Sprachnachricht verschlüsselt gesendet 🔒", Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Sprachnachricht konnte nicht gesendet werden."
+                                    } finally { busy = false; file.delete() }
+                                }
+                            } catch (e: Exception) {
+                                voiceRecorder?.release()
+                                voiceRecorder = null
+                                isRecording = false
+                                error = e.message ?: "Aufnahme konnte nicht abgeschlossen werden."
+                            }
+                        }
+                    }) { Text(if (isRecording) "■ STOPP & SENDEN" else "🎙 AUFNEHMEN", color = if (isRecording) Blood else Gold, fontSize = 11.sp) }
+                    TextButton(enabled = !busy, onClick = { mediaPicker.launch("audio/*") }) { Text("AUDIO", color = Gold, fontSize = 10.sp) }
+                }
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showEmojiPicker = !showEmojiPicker }) {
+                        Text("😊", fontSize = 25.sp)
+                    }
+                    OutlinedTextField(
+                        value = draft, onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
+                        shape = RoundedCornerShape(14.dp), maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                            focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                        )
                     )
-                )
-                Spacer(Modifier.width(8.dp))
-                IconButton(enabled = draft.isNotBlank() && !busy, onClick = {
+                    Spacer(Modifier.width(8.dp))
+                    IconButton(enabled = draft.isNotBlank() && !busy, onClick = {
                     val clean = draft.trim()
                     if (clean.isNotEmpty()) {
                         busy = true
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) { BrotherhoodApi.sendMessage(token, conversationId!!, clean) }
+                                withContext(Dispatchers.IO) {
+                                    val ownKey = myPublicKey ?: throw IllegalStateException("Eigener Geräteschlüssel fehlt.")
+                                    val otherKey = peerPublicKey ?: throw IllegalStateException("Geräteschlüssel des Empfängers fehlt.")
+                                    BrotherhoodApi.sendMessage(token, conversationId!!, clean, ownKey, otherKey)
+                                }
                                 draft = ""
-                                messages = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, conversationId!!) }
+                                messages = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, conversationId!!, myUserId ?: throw IllegalStateException("Benutzer-ID fehlt.")) }
                                 error = null
                             } catch (e: Exception) {
                                 error = e.message ?: "Nachricht konnte nicht gesendet werden."
@@ -354,14 +533,15 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                             }
                         }
                     }
-                }) {
-                    Icon(Icons.Default.Send, contentDescription = "Nachricht senden", tint = if (draft.isBlank()) Muted else Gold)
+                    }) {
+                        Icon(Icons.Default.Send, contentDescription = "Nachricht senden", tint = if (draft.isBlank()) Muted else Gold)
+                    }
                 }
             }
         }
         error?.let { Text(it, color = Blood, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) }
         Text(
-            "VERBINDUNG ÜBER TLS • KEINE ENDE-ZU-ENDE-VERSCHLÜSSELUNG",
+            "NEUE TEXTE E2E-VERSCHLÜSSELT • FINGERPRINT AUSSERHALB VERGLEICHEN",
             color = Blood, fontSize = 8.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
         )
     }
