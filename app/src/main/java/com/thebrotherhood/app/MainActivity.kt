@@ -64,6 +64,8 @@ private data class ChatMessage(val text: String, val mine: Boolean, val time: St
 private fun BrotherhoodApp(context: Context) {
     val authPrefs = remember { context.getSharedPreferences("brotherhood_auth", Context.MODE_PRIVATE) }
     var accessToken by remember { mutableStateOf(authPrefs.getString("access_token", null)) }
+    var inChat by remember { mutableStateOf(false) }
+
     if (accessToken.isNullOrBlank()) {
         LoginScreen(
             onSignedIn = { token ->
@@ -73,89 +75,24 @@ private fun BrotherhoodApp(context: Context) {
         )
         return
     }
-    var inChat by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
-    val prefs = remember { context.getSharedPreferences("brotherhood_chat", Context.MODE_PRIVATE) }
-    val messages = remember {
-        mutableStateListOf<ChatMessage>().apply {
-            val raw = prefs.getString("messages", "[]") ?: "[]"
-            runCatching {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    add(ChatMessage(o.getString("text"), o.getBoolean("mine"), o.getString("time")))
-                }
-            }
-        }
-    }
-    fun persist() {
-        val arr = JSONArray()
-        messages.forEach { m ->
-            arr.put(JSONObject().put("text", m.text).put("mine", m.mine).put("time", m.time))
-        }
-        prefs.edit().putString("messages", arr.toString()).apply()
-    }
+
     BackHandler(inChat) { inChat = false }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        background = Ink, surface = Panel, primary = Gold, secondary = Blood,
-        onBackground = Color(0xFFF4F0E8), onSurface = Color(0xFFF4F0E8)
-    )) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            background = Ink,
+            surface = Panel,
+            primary = Gold,
+            secondary = Blood,
+            onBackground = Color(0xFFF4F0E8),
+            onSurface = Color(0xFFF4F0E8)
+        )
+    ) {
         if (inChat) {
             CloudChatScreen(
                 token = accessToken!!,
                 onBack = { inChat = false }
             )
-        } else {
-                    LazyColumn(
-                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        item {
-                            Text("DEIN VERLAUF • NUR AUF DIESEM GERÄT", color = Blood, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        }
-                        items(messages) { m ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start) {
-                                Column(
-                                    Modifier.widthIn(max = 290.dp)
-                                        .background(if (m.mine) Color(0xFF332719) else Panel, RoundedCornerShape(14.dp))
-                                        .border(1.dp, if (m.mine) Gold.copy(alpha = .35f) else Color.White.copy(alpha = .07f), RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 13.dp, vertical = 9.dp)
-                                ) {
-                                    Text(m.text, color = Color(0xFFF4F0E8), fontSize = 14.sp)
-                                    Text(m.time, color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = draft, onValueChange = { draft = it },
-                        modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
-                        shape = RoundedCornerShape(14.dp), maxLines = 4,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
-                            focusedTextColor = Color.White, unfocusedTextColor = Color.White
-                        )
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        enabled = draft.isNotBlank(),
-                        onClick = {
-                            val clean = draft.trim()
-                            if (clean.isNotEmpty()) {
-                                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-                                messages.add(ChatMessage(clean, true, time))
-                                persist()
-                                draft = ""
-                            }
-                        }
-                    ) { Icon(Icons.Default.Send, contentDescription = "Nachricht lokal speichern", tint = if (draft.isBlank()) Muted else Gold) }
-                }
-                Text("HINWEIS: Noch keine Übertragung an ein anderes Handy.", color = Blood, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
-            }
         } else {
             Column(Modifier.fillMaxSize().background(Ink)) {
                 Row(
@@ -171,7 +108,7 @@ private fun BrotherhoodApp(context: Context) {
                     Icon(Icons.Default.Lock, contentDescription = "Privater Bereich", tint = Gold)
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
-                Column(Modifier.padding(horizontal = 20.dp)) {
+                Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 20.dp)) {
                     Spacer(Modifier.height(15.dp))
                     Text("DEIN KREIS. DEINE REGELN.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.height(5.dp))
@@ -193,9 +130,12 @@ private fun BrotherhoodApp(context: Context) {
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .background(Panel).border(1.dp, Gold.copy(alpha = .25f), RoundedCornerShape(16.dp))
-                            .clickable { inChat = true }.padding(14.dp),
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Panel)
+                            .border(1.dp, Gold.copy(alpha = .25f), RoundedCornerShape(16.dp))
+                            .clickable { inChat = true }
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(Modifier.size(48.dp).background(Blood, CircleShape), contentAlignment = Alignment.Center) {
@@ -204,7 +144,7 @@ private fun BrotherhoodApp(context: Context) {
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("DEIN BRUDER", color = Gold, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                            Text(if (messages.isEmpty()) "Tippen, um den Chat zu öffnen" else messages.last().text, color = Muted, fontSize = 11.sp, maxLines = 1)
+                            Text("Tippen, um den Chat zu öffnen", color = Muted, fontSize = 11.sp, maxLines = 1)
                         }
                         Text("ÖFFNEN  ›", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
@@ -217,12 +157,15 @@ private fun BrotherhoodApp(context: Context) {
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text("SICHERHEIT IM AUFBAU", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("Noch keine Ende-zu-Ende-Verschlüsselung oder Online-Übertragung.", color = Muted, fontSize = 10.sp)
+                            Text("Nachrichten laufen über TLS. Ende-zu-Ende-Verschlüsselung ist noch nicht verfügbar.", color = Muted, fontSize = 10.sp)
                         }
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text("BROTHERHOOD • 0.2.0", color = Muted, fontSize = 10.sp)
                     Icon(Icons.Default.Settings, contentDescription = "Einstellungen folgen", tint = Muted, modifier = Modifier.size(17.dp))
                 }
@@ -230,7 +173,6 @@ private fun BrotherhoodApp(context: Context) {
         }
     }
 }
-
 
 @Composable
 private fun CloudChatScreen(token: String, onBack: () -> Unit) {
