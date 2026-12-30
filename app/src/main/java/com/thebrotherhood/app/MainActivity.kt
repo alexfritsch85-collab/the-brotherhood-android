@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
@@ -672,11 +673,29 @@ private fun LoginScreen(context: Context, onSignedIn: (String) -> Unit) {
     val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
     val authPrefs = remember { context.getSharedPreferences("brotherhood_auth", Context.MODE_PRIVATE) }
 
-    Column(
-        Modifier.fillMaxSize().background(Ink).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
+    var matrixFrame by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (isActive) { delay(85); matrixFrame++ } }
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val paint = android.graphics.Paint().apply { textSize = 13.dp.toPx(); typeface = android.graphics.Typeface.MONOSPACE; isAntiAlias = true }
+            val cell = 18.dp.toPx()
+            val rows = (size.height / cell).toInt().coerceAtLeast(1)
+            val columns = (size.width / cell).toInt().coerceAtLeast(1)
+            for (column in 0 until columns) {
+                val offset = (matrixFrame * (1 + column % 3) + column * 17) % rows
+                for (trail in 0 until 16) {
+                    val y = ((offset - trail + rows) % rows) * cell + cell
+                    paint.alpha = (155 - trail * 8).coerceAtLeast(20)
+                    paint.color = if (trail == 0) android.graphics.Color.rgb(255, 150, 150) else android.graphics.Color.rgb(220, 25, 35)
+                    drawContext.canvas.nativeCanvas.drawText(if ((matrixFrame + column + trail) % 2 == 0) "1" else "0", column * cell, y, paint)
+                }
+            }
+        }
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
         MafiaCrest(Modifier.size(76.dp))
         Spacer(Modifier.height(18.dp))
         Text("THE BROTHERHOOD", color = Gold, fontWeight = FontWeight.Black, fontSize = 23.sp)
@@ -793,5 +812,6 @@ private fun LoginScreen(context: Context, onSignedIn: (String) -> Unit) {
         Text(message, color = Muted, fontSize = 12.sp)
         Spacer(Modifier.height(18.dp))
         Text("Zugang nur mit gültigem Einladungscode.", color = Gold, fontSize = 11.sp)
+        }
     }
 }
