@@ -3,6 +3,8 @@ package com.thebrotherhood.app
 import android.content.Context
 import android.content.Intent
 import android.media.MediaRecorder
+import android.media.MediaPlayer
+import android.graphics.BitmapFactory
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
@@ -41,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
@@ -227,6 +230,9 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
     var conversationId by remember { mutableStateOf<String?>(null) }
     var messages by remember { mutableStateOf<List<RemoteMessage>>(emptyList()) }
     var mediaItems by remember { mutableStateOf<List<RemoteMedia>>(emptyList()) }
+    var decryptedImages by remember { mutableStateOf<Map<String, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap()) }
+    var playingMediaId by remember { mutableStateOf<String?>(null) }
+    var audioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var draft by remember { mutableStateOf("") }
     var showEmojiPicker by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -430,13 +436,45 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                                             val ext = if (media.kind == "image") "jpg" else "m4a"
                                             val file = java.io.File(context.cacheDir, "brotherhood-${media.id}.$ext")
                                             withContext(Dispatchers.IO) { file.writeBytes(bytes) }
-                                            Toast.makeText(context, "Datei auf diesem Gerät entschlüsselt: ${file.name}", Toast.LENGTH_LONG).show()
+                                            if (media.kind == "image") {
+                                                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                                    ?: throw IllegalStateException("Bildformat konnte nicht geöffnet werden.")
+                                                decryptedImages = decryptedImages + (media.id to bitmap.asImageBitmap())
+                                                Toast.makeText(context, "Bild sicher entschlüsselt 🔒", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                audioPlayer?.release()
+                                                val player = MediaPlayer().apply {
+                                                    setDataSource(file.absolutePath)
+                                                    prepare()
+                                                    setOnCompletionListener {
+                                                        playingMediaId = null
+                                                        it.release()
+                                                        audioPlayer = null
+                                                    }
+                                                }
+                                                audioPlayer = player
+                                                playingMediaId = media.id
+                                                player.start()
+                                                Toast.makeText(context, "Sprachnachricht wird abgespielt 🔊", Toast.LENGTH_SHORT).show()
+                                            }
                                         } catch (e: Exception) {
                                             error = e.message ?: "Entschlüsselung fehlgeschlagen."
                                         } finally { busy = false }
                                     }
                                 }.padding(12.dp)
                         )
+                        decryptedImages[media.id]?.let { bitmap ->
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = "Entschlüsseltes Bild",
+                                modifier = Modifier.padding(top = 6.dp).widthIn(max = 280.dp).heightIn(max = 260.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                        if (media.kind == "audio" && playingMediaId == media.id) {
+                            Text("▶ Wird abgespielt …", color = Gold, fontSize = 10.sp, modifier = Modifier.padding(start = 12.dp, top = 3.dp))
+                        }
                     }
                 }
             }
