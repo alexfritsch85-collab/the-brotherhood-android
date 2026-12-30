@@ -1,6 +1,7 @@
 package com.thebrotherhood.app
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -65,9 +67,11 @@ private fun BrotherhoodApp(context: Context) {
     val authPrefs = remember { context.getSharedPreferences("brotherhood_auth", Context.MODE_PRIVATE) }
     var accessToken by remember { mutableStateOf(authPrefs.getString("access_token", null)) }
     var inChat by remember { mutableStateOf(false) }
+    var showInvite by remember { mutableStateOf(false) }
 
     if (accessToken.isNullOrBlank()) {
         LoginScreen(
+            context = context,
             onSignedIn = { token ->
                 authPrefs.edit().putString("access_token", token).apply()
                 accessToken = token
@@ -76,7 +80,7 @@ private fun BrotherhoodApp(context: Context) {
         return
     }
 
-    BackHandler(inChat) { inChat = false }
+    BackHandler(inChat || showInvite) { if (showInvite) showInvite = false else inChat = false }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -88,7 +92,9 @@ private fun BrotherhoodApp(context: Context) {
             onSurface = Color(0xFFF4F0E8)
         )
     ) {
-        if (inChat) {
+        if (showInvite) {
+            InviteScreen(token = accessToken!!, onBack = { showInvite = false })
+        } else if (inChat) {
             CloudChatScreen(
                 token = accessToken!!,
                 onBack = { inChat = false }
@@ -127,6 +133,24 @@ private fun BrotherhoodApp(context: Context) {
                         Icon(Icons.Default.Groups, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("DEIN KREIS", color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF211B10))
+                            .border(1.dp, Gold.copy(alpha = .55f), RoundedCornerShape(16.dp))
+                            .clickable { showInvite = true }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("✉", color = Gold, fontSize = 25.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("BRUDER EINLADEN", color = Gold, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                            Text("Einmaligen Zugangscode erstellen", color = Muted, fontSize = 11.sp)
+                        }
+                        Text("CODE ERSTELLEN ›", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -391,12 +415,80 @@ private fun MafiaArtwork(modifier: Modifier = Modifier) {
 
 
 @Composable
-private fun LoginScreen(onSignedIn: (String) -> Unit) {
+private fun InviteScreen(token: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var code by remember { mutableStateOf<String?>(null) }
+    var expiresAt by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Column(Modifier.fillMaxSize().background(Ink).padding(22.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Zurück", tint = Gold) }
+            Text("BRUDER EINLADEN", color = Gold, fontWeight = FontWeight.Black, fontSize = 18.sp)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("DEIN KREIS. DEINE ENTSCHEIDUNG.", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("Erstelle einen einmaligen Einladungscode. Jeder, der ihn besitzt, kann ihn innerhalb von 24 Stunden einlösen. Danach ist er verbraucht.", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(24.dp))
+        if (code != null) {
+            Text("DEIN EINLADUNGSCODE", color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.5.sp)
+            Spacer(Modifier.height(10.dp))
+            Text(code!!, color = Color.White, fontWeight = FontWeight.Black, fontSize = 25.sp, letterSpacing = 2.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("Gültig bis: ${expiresAt ?: "in 24 Stunden"}", color = Muted, fontSize = 11.sp)
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Du bist eingeladen zu THE BROTHERHOOD! Installiere die App und gib diesen einmaligen Code bei der Registrierung ein: ${code}. Der Code ist 24 Stunden gültig.")
+                    }
+                    context.startActivity(Intent.createChooser(send, "Einladung teilen"))
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Blood)
+            ) { Text("EINLADUNG TEILEN", color = Color.White, fontWeight = FontWeight.Bold) }
+        } else {
+            Button(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        try {
+                            val created = withContext(Dispatchers.IO) { BrotherhoodApi.createInvitation(token) }
+                            code = created.first
+                            expiresAt = created.second
+                        } catch (e: Exception) {
+                            error = e.message ?: "Einladung konnte nicht erstellt werden."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Blood)
+            ) { Text(if (busy) "CODE WIRD ERSTELLT …" else "EINLADUNGSCODE GENERIEREN", color = Color.White, fontWeight = FontWeight.Bold) }
+        }
+        error?.let { Spacer(Modifier.height(12.dp)); Text(it, color = Blood, fontSize = 12.sp) }
+        Spacer(Modifier.height(20.dp))
+        Text("WICHTIG: Behandle den Code wie einen Schlüssel. Wer ihn zuerst einlöst, erhält den Zugang.", color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun LoginScreen(context: Context, onSignedIn: (String) -> Unit) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var inviteCode by remember { mutableStateOf("") }
+    var registering by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("Melde dich mit deinem Brotherhood-Konto an.") }
+    var message by remember { mutableStateOf("Melde dich an oder registriere dich mit Einladungscode.") }
     val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val authPrefs = remember { context.getSharedPreferences("brotherhood_auth", Context.MODE_PRIVATE) }
 
     Column(
         Modifier.fillMaxSize().background(Ink).padding(24.dp),
@@ -406,10 +498,10 @@ private fun LoginScreen(onSignedIn: (String) -> Unit) {
         MafiaCrest(Modifier.size(76.dp))
         Spacer(Modifier.height(18.dp))
         Text("THE BROTHERHOOD", color = Gold, fontWeight = FontWeight.Black, fontSize = 23.sp)
-        Text("MITGLIEDERZUGANG", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
-        Spacer(Modifier.height(28.dp))
+        Text(if (registering) "REGISTRIERUNG MIT EINLADUNG" else "MITGLIEDERZUGANG", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
+        Spacer(Modifier.height(22.dp))
         OutlinedTextField(
-            value = email, onValueChange = { email = it },
+            value = email, onValueChange = { email = it.trim() },
             label = { Text("E-Mail") }, singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             colors = OutlinedTextFieldDefaults.colors(
@@ -428,17 +520,30 @@ private fun LoginScreen(onSignedIn: (String) -> Unit) {
                 focusedTextColor = Color.White, unfocusedTextColor = Color.White
             )
         )
-        Spacer(Modifier.height(18.dp))
+        if (registering) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = inviteCode, onValueChange = { inviteCode = it.uppercase() },
+                label = { Text("Einladungscode") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Gold, unfocusedBorderColor = Muted,
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                )
+            )
+        }
+        Spacer(Modifier.height(16.dp))
         Button(
-            enabled = !busy && email.isNotBlank() && password.isNotBlank(),
+            enabled = !busy && email.contains("@") && password.length >= 6 && (!registering || inviteCode.isNotBlank()),
             onClick = {
                 busy = true
-                message = "Anmeldung wird geprüft …"
+                message = if (registering) "Konto wird erstellt …" else "Anmeldung wird geprüft …"
                 executor.execute {
                     var resultToken: String? = null
                     var errorText = "Anmeldung fehlgeschlagen."
                     try {
-                        val url = java.net.URL("${BuildConfig.SUPABASE_URL}/auth/v1/token?grant_type=password")
+                        val endpoint = if (registering) "/auth/v1/signup" else "/auth/v1/token?grant_type=password"
+                        val url = java.net.URL("${BuildConfig.SUPABASE_URL}${endpoint}")
                         val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                             requestMethod = "POST"
                             connectTimeout = 15000
@@ -451,19 +556,36 @@ private fun LoginScreen(onSignedIn: (String) -> Unit) {
                         conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                         val status = conn.responseCode
                         val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-                        val response = stream.bufferedReader().use { it.readText() }
+                        val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                         if (status in 200..299) {
-                            resultToken = JSONObject(response).optString("access_token").takeIf { it.isNotBlank() }
-                            if (resultToken == null) errorText = "Keine Sitzung vom Server erhalten."
+                            val response = JSONObject(responseText)
+                            resultToken = response.optString("access_token").takeIf { it.isNotBlank() }
+                            if (registering) {
+                                if (resultToken != null) {
+                                    BrotherhoodApi.redeemInvitation(resultToken!!, inviteCode)
+                                } else {
+                                    authPrefs.edit().putString("pending_invite_code", inviteCode.trim().uppercase()).apply()
+                                    errorText = "Konto erstellt. Bitte bestätige zuerst deine E-Mail. Melde dich danach hier an; dein Einladungscode wird dann eingelöst."
+                                }
+                            } else if (resultToken != null) {
+                                val pending = authPrefs.getString("pending_invite_code", null)
+                                if (!pending.isNullOrBlank()) {
+                                    BrotherhoodApi.redeemInvitation(resultToken!!, pending)
+                                    authPrefs.edit().remove("pending_invite_code").apply()
+                                }
+                            }
+                            if (resultToken == null && !registering) errorText = "Keine Sitzung vom Server erhalten."
                         } else {
-                            errorText = when (status) {
-                                400, 401 -> "E-Mail oder Passwort ist falsch. Prüfe auch die E-Mail-Bestätigung."
-                                else -> "Supabase-Fehler ($status): Anmeldung nicht möglich."
+                            val serverMessage = runCatching { JSONObject(responseText).optString("msg").ifBlank { JSONObject(responseText).optString("message") } }.getOrDefault("")
+                            errorText = when {
+                                registering && status == 400 -> serverMessage.ifBlank { "Registrierung nicht möglich. Prüfe Einladungscode und Kontodaten." }
+                                status == 400 || status == 401 -> "E-Mail oder Passwort ist falsch. Prüfe auch die E-Mail-Bestätigung."
+                                else -> "Supabase-Fehler ($status): ${serverMessage.ifBlank { "Vorgang nicht möglich." }}"
                             }
                         }
                         conn.disconnect()
-                    } catch (_: Exception) {
-                        errorText = "Verbindung fehlgeschlagen. Bitte Internet und Projekt-URL prüfen."
+                    } catch (e: Exception) {
+                        errorText = e.message ?: "Verbindung fehlgeschlagen."
                     }
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         busy = false
@@ -475,11 +597,17 @@ private fun LoginScreen(onSignedIn: (String) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Blood, contentColor = Color.White)
         ) {
-            Text(if (busy) "BITTE WARTEN …" else "ANMELDEN", fontWeight = FontWeight.Bold)
+            Text(if (busy) "BITTE WARTEN …" else if (registering) "MIT CODE REGISTRIEREN" else "ANMELDEN", fontWeight = FontWeight.Bold)
         }
-        Spacer(Modifier.height(14.dp))
+        TextButton(onClick = {
+            registering = !registering
+            message = if (registering) "Gib deinen einmaligen Einladungscode ein." else "Melde dich mit deinem Brotherhood-Konto an."
+        }) {
+            Text(if (registering) "Ich habe bereits ein Konto – anmelden" else "Ich habe einen Einladungscode – registrieren", color = Gold)
+        }
+        Spacer(Modifier.height(8.dp))
         Text(message, color = Muted, fontSize = 12.sp)
-        Spacer(Modifier.height(22.dp))
-        Text("Zugang nur für eingeladene Mitglieder.", color = Gold, fontSize = 11.sp)
+        Spacer(Modifier.height(18.dp))
+        Text("Zugang nur mit gültigem Einladungscode.", color = Gold, fontSize = 11.sp)
     }
 }
