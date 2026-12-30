@@ -42,14 +42,13 @@ internal object OnlineBrotherhoodApi {
     fun profileStatus(token: String): String {
         val path = "/rest/v1/profiles?select=access_status&id=eq." +
             URLEncoder.encode(userId(token), "UTF-8")
-        val rows = JSONArray(request("GET", path, null, token).toString())
+        val rows = JSONArray(request("GET", path, null, token).optString("value"))
         if (rows.length() == 0) throw ApiException("Dein Profil wurde noch nicht angelegt. Bitte später erneut versuchen.")
         return rows.getJSONObject(0).optString("access_status", "pending")
     }
 
     fun createInvite(token: String): String =
-        request("POST", "/rest/v1/rpc/create_brotherhood_invite", JSONObject(), token)
-            .let { it.toString().trim('"') }
+        request("POST", "/rest/v1/rpc/create_brotherhood_invite", JSONObject(), token).optString("value")
 
     fun acceptInvite(token: String, code: String) {
         request(
@@ -60,7 +59,7 @@ internal object OnlineBrotherhoodApi {
 
     fun loadMessages(token: String): List<Message> {
         val path = "/rest/v1/brotherhood_messages?select=id,sender_id,body,message_type,attachment_path,attachment_name,created_at&order=created_at.asc&limit=250"
-        val rows = JSONArray(request("GET", path, null, token).toString())
+        val rows = JSONArray(request("GET", path, null, token).optString("value"))
         return (0 until rows.length()).map { i ->
             val row = rows.getJSONObject(i)
             Message(
