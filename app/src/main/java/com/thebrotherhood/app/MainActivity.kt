@@ -354,7 +354,7 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf("😀", "😂", "😍", "🥰", "😉", "😎", "🤝", "👍", "👎", "🙏", "❤️", "🔥", "💪", "👏", "🎉", "😢").forEach { emoji ->
+                        listOf("😈", "🥷", "🕶️", "🐍", "🦂", "🦁", "🐺", "🦅", "👑", "💎", "💰", "🖤", "🤫", "🫡", "🥀", "♠️").forEach { emoji ->
                             Text(
                                 emoji,
                                 modifier = Modifier.clip(RoundedCornerShape(8.dp))
