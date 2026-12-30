@@ -39,13 +39,10 @@ internal object OnlineBrotherhoodApi {
             JSONObject().put("email", email.trim()).put("password", password)
         )
 
-    fun profileStatus(token: String): String {
-        val path = "/rest/v1/profiles?select=access_status&id=eq." +
-            URLEncoder.encode(userId(token), "UTF-8")
-        val rows = JSONArray(request("GET", path, null, token).optString("value"))
-        if (rows.length() == 0) throw ApiException("Dein Profil wurde noch nicht angelegt. Bitte später erneut versuchen.")
-        return rows.getJSONObject(0).optString("access_status", "pending")
-    }
+    fun profileStatus(token: String): String =
+        request("POST", "/rest/v1/rpc/get_brotherhood_access_status", JSONObject(), token)
+            .optString("value")
+            .ifBlank { throw ApiException("Dein Profilstatus konnte nicht geladen werden.") }
 
     fun createInvite(token: String): String =
         request("POST", "/rest/v1/rpc/create_brotherhood_invite", JSONObject(), token).optString("value")
