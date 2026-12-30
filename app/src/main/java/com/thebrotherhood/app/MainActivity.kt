@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -100,6 +102,28 @@ private fun OnlineBrotherhoodScreen(
     val messages = remember { mutableStateListOf<OnlineBrotherhoodApi.Message>() }
     val executor = remember { java.util.concurrent.Executors.newSingleThreadScheduledExecutor() }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            error = ""
+            executor.execute {
+                try {
+                    OnlineBrotherhoodApi.uploadAttachment(context, token, uri)
+                    val result = OnlineBrotherhoodApi.loadMessages(token)
+                    mainHandler.post {
+                        messages.clear()
+                        messages.addAll(result)
+                        busy = false
+                    }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        error = e.message ?: "Datei konnte nicht gesendet werden."
+                        busy = false
+                    }
+                }
+            }
+        }
+    }
 
     fun loadMessages() {
         executor.execute {
@@ -264,13 +288,34 @@ private fun OnlineBrotherhoodScreen(
                                             .border(1.dp, if (mine) Gold.copy(alpha = .4f) else Color.White.copy(alpha = .08f), RoundedCornerShape(14.dp))
                                             .padding(horizontal = 13.dp, vertical = 9.dp)
                                     ) {
-                                        Text(message.body ?: message.attachmentName ?: "Mediennachricht", color = Color(0xFFF4F0E8), fontSize = 14.sp)
+                                        if (message.attachmentPath != null) {
+                                            TextButton(onClick = {
+                                                executor.execute {
+                                                    try {
+                                                        val url = OnlineBrotherhoodApi.signedAttachmentUrl(token, message.attachmentPath)
+                                                        mainHandler.post {
+                                                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                                        }
+                                                    } catch (e: Exception) {
+                                                        mainHandler.post { error = e.message ?: "Datei konnte nicht geöffnet werden." }
+                                                    }
+                                                }
+                                            }) {
+                                                Text("ANHANG: ${message.attachmentName ?: "Datei"}", color = Gold, fontSize = 13.sp)
+                                            }
+                                        } else {
+                                            Text(message.body ?: "Mediennachricht", color = Color(0xFFF4F0E8), fontSize = 14.sp)
+                                        }
                                         Text(message.createdAt.take(16).replace("T", " "), color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
                                     }
                                 }
                             }
                         }
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                enabled = !busy,
+                                onClick = { attachmentPicker.launch(arrayOf("*/*")) }
+                            ) { Text("+", color = Gold, fontSize = 24.sp) }
                             OutlinedTextField(
                                 value = draft, onValueChange = { draft = it },
                                 modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
