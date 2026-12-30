@@ -1,6 +1,10 @@
 package com.thebrotherhood.app
 
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -102,6 +106,72 @@ private fun OnlineBrotherhoodScreen(
     val messages = remember { mutableStateListOf<OnlineBrotherhoodApi.Message>() }
     val executor = remember { java.util.concurrent.Executors.newSingleThreadScheduledExecutor() }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember { mutableStateOf<java.io.File?>(null) }
+
+    fun startVoiceRecording() {
+        val file = java.io.File(context.cacheDir, "brotherhood_voice_${System.currentTimeMillis()}.m4a")
+        try {
+            val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mediaRecorder.setOutputFile(file.absolutePath)
+            mediaRecorder.prepare()
+            mediaRecorder.start()
+            recorder = mediaRecorder
+            recordingFile = file
+            isRecording = true
+            error = ""
+        } catch (e: Exception) {
+            recorder?.release()
+            recorder = null
+            isRecording = false
+            error = e.message ?: "Sprachaufnahme konnte nicht gestartet werden."
+        }
+    }
+
+    fun stopVoiceRecording() {
+        val activeRecorder = recorder
+        val file = recordingFile
+        try {
+            activeRecorder?.stop()
+        } catch (_: Exception) {
+            error = "Die Aufnahme war zu kurz. Bitte mindestens eine Sekunde aufnehmen."
+        } finally {
+            activeRecorder?.release()
+            recorder = null
+            recordingFile = null
+            isRecording = false
+        }
+        if (file != null && file.exists() && file.length() > 0) {
+            busy = true
+            executor.execute {
+                try {
+                    OnlineBrotherhoodApi.uploadAttachment(
+                        context, token, android.net.Uri.fromFile(file)
+                    )
+                    val result = OnlineBrotherhoodApi.loadMessages(token)
+                    mainHandler.post { messages.clear(); messages.addAll(result); busy = false }
+                } catch (e: Exception) {
+                    mainHandler.post { error = e.message ?: "Sprachnachricht konnte nicht gesendet werden."; busy = false }
+                } finally {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    val voicePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoiceRecording()
+        else error = "Mikrofonberechtigung wurde nicht erteilt."
+    }
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             busy = true
@@ -316,6 +386,18 @@ private fun OnlineBrotherhoodScreen(
                                 enabled = !busy,
                                 onClick = { attachmentPicker.launch(arrayOf("*/*")) }
                             ) { Text("+", color = Gold, fontSize = 24.sp) }
+                            TextButton(
+                                enabled = !busy,
+                                onClick = {
+                                    if (isRecording) {
+                                        stopVoiceRecording()
+                                    } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        startVoiceRecording()
+                                    } else {
+                                        voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            ) { Text(if (isRecording) "STOP" else "🎙", color = if (isRecording) Blood else Gold, fontSize = 14.sp) }
                             OutlinedTextField(
                                 value = draft, onValueChange = { draft = it },
                                 modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
