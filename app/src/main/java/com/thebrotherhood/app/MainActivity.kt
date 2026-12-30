@@ -174,10 +174,10 @@ private fun BrotherhoodApp(context: Context) {
         } else {
             Column(Modifier.fillMaxSize().background(Ink)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    MafiaCrest(Modifier.size(54.dp))
+                    MafiaCrest(Modifier.size(48.dp))
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
                         Text("THE", color = Muted, fontSize = 10.sp, letterSpacing = 4.sp, fontWeight = FontWeight.Bold)
@@ -187,18 +187,18 @@ private fun BrotherhoodApp(context: Context) {
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
                 Column(Modifier.padding(horizontal = 20.dp)) {
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(15.dp))
                     Text("DEIN KREIS. DEINE REGELN.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.height(5.dp))
                     Text("Ein exklusiver Ort für deine Gespräche.", color = Muted, fontSize = 14.sp)
-                    Spacer(Modifier.height(15.dp))
+                    Spacer(Modifier.height(12.dp))
                     Image(
                         painter = painterResource(R.drawable.brotherhood_home),
                         contentDescription = "THE BROTHERHOOD – Löwe mit goldener Krone und Brotherhood-Schriftzug",
-                        modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)),
+                        modifier = Modifier.fillMaxWidth().height(270.dp).clip(RoundedCornerShape(18.dp)),
                         contentScale = ContentScale.Fit
                     )
-                    Spacer(Modifier.height(17.dp))
+                    Spacer(Modifier.height(13.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("NACHRICHTEN", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                         Spacer(Modifier.weight(1f))
