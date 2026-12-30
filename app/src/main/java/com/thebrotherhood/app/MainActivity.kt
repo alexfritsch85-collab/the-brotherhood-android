@@ -195,7 +195,7 @@ private fun BrotherhoodApp(context: Context) {
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text("ENDE-ZU-ENDE-SCHUTZ FÜR NEUE TEXTE", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("Neue Textnachrichten werden auf dem Gerät verschlüsselt. Bilder und Sprachnachrichten sind noch nicht E2E-geschützt.", color = Muted, fontSize = 10.sp)
+                            Text("Neue Texte, Bilder und Sprachnachrichten werden vor dem Upload auf dem Gerät verschlüsselt. Der sichere Empfang wird noch getestet.", color = Muted, fontSize = 10.sp)
                         }
                     }
                 }
@@ -312,7 +312,9 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
         while (isActive) {
             try {
                 val latest = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, id, myUserId ?: throw IllegalStateException("Benutzer-ID fehlt.")) }
+                val latestMedia = withContext(Dispatchers.IO) { BrotherhoodMediaApi.list(token, id) }
                 messages = latest
+                mediaItems = latestMedia
                 error = null
             } catch (e: Exception) {
                 error = e.message ?: "Nachrichten konnten nicht geladen werden."
@@ -333,7 +335,7 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(selected?.email ?: "DEIN KREIS", color = Gold, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                Text(if (conversationId == null) "PRIVATER MITGLIEDERCHAT" else "TEXT E2E-VERSCHLÜSSELT • AES-256-GCM", color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
+                Text(if (conversationId == null) "PRIVATER MITGLIEDERCHAT" else "TEXTE & MEDIEN VERSCHLÜSSELT • AES-256-GCM", color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
                 if (conversationId != null && peerPublicKey != null) {
                     Text("Fingerprint prüfen: ${BrotherhoodCrypto.fingerprint(peerPublicKey!!)}", color = Gold, fontSize = 7.sp)
                 }
