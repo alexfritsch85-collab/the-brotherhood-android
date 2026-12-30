@@ -81,13 +81,16 @@ internal object OnlineBrotherhoodApi {
     }
 
     fun uploadAttachment(context: android.content.Context, token: String, uri: android.net.Uri): String {
-        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val detectedMime = context.contentResolver.getType(uri)
         val displayName = runCatching {
             context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "attachment"
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "attachment"
+        val extension = displayName.substringAfterLast('.', "").lowercase()
+        val mime = detectedMime ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            ?: "application/octet-stream"
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw ApiException("Die ausgewählte Datei konnte nicht gelesen werden.")
         if (bytes.size > 100 * 1024 * 1024) throw ApiException("Dateien dürfen höchstens 100 MB groß sein.")
