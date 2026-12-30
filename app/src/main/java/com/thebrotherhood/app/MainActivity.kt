@@ -182,8 +182,8 @@ private fun BrotherhoodApp(context: Context) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = Blood)
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("SICHERHEIT IM AUFBAU", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("Nachrichten laufen über TLS. Ende-zu-Ende-Verschlüsselung ist noch nicht verfügbar.", color = Muted, fontSize = 10.sp)
+                            Text("ENDE-ZU-ENDE-SCHUTZ FÜR NEUE TEXTE", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("Neue Textnachrichten werden auf dem Gerät verschlüsselt. Bilder und Sprachnachrichten sind noch nicht E2E-geschützt.", color = Muted, fontSize = 10.sp)
                         }
                     }
                 }
@@ -202,6 +202,9 @@ private fun BrotherhoodApp(context: Context) {
 
 @Composable
 private fun CloudChatScreen(token: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var myPublicKey by remember { mutableStateOf<String?>(null) }
+    var peerPublicKey by remember { mutableStateOf<String?>(null) }
     var myUserId by remember { mutableStateOf<String?>(null) }
     var members by remember { mutableStateOf<List<BrotherhoodMember>>(emptyList()) }
     var selected by remember { mutableStateOf<BrotherhoodMember?>(null) }
@@ -216,11 +219,14 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
         busy = true
         try {
             val result = withContext(Dispatchers.IO) {
+                val publicKey = BrotherhoodCrypto.publicKeyBase64(context)
+                BrotherhoodApi.registerDeviceKey(token, publicKey)
                 val me = BrotherhoodApi.currentUserId(token)
-                me to BrotherhoodApi.listMembers(token)
+                Triple(me, BrotherhoodApi.listMembers(token), publicKey)
             }
             myUserId = result.first
             members = result.second
+            myPublicKey = result.third
         } catch (e: Exception) {
             error = e.message ?: "Mitglieder konnten nicht geladen werden."
         } finally {
@@ -232,7 +238,7 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
         val id = conversationId ?: return@LaunchedEffect
         while (isActive) {
             try {
-                val latest = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, id) }
+                val latest = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, id, myUserId ?: throw IllegalStateException("Benutzer-ID fehlt.")) }
                 messages = latest
                 error = null
             } catch (e: Exception) {
@@ -247,14 +253,17 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
             Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { if (conversationId != null) { conversationId = null; selected = null; messages = emptyList() } else onBack() }) {
+            IconButton(onClick = { if (conversationId != null) { conversationId = null; selected = null; peerPublicKey = null; messages = emptyList() } else onBack() }) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück", tint = Gold)
             }
             MafiaCrest(Modifier.size(40.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(selected?.email ?: "DEIN KREIS", color = Gold, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                Text(if (conversationId == null) "PRIVATER MITGLIEDERCHAT" else "VERSCHLÜSSELT? NEIN • TLS-VERBINDUNG", color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
+                Text(if (conversationId == null) "PRIVATER MITGLIEDERCHAT" else "TEXT E2E-VERSCHLÜSSELT • AES-256-GCM", color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
+                if (conversationId != null && peerPublicKey != null) {
+                    Text("Fingerprint prüfen: ${BrotherhoodCrypto.fingerprint(peerPublicKey!!)}", color = Gold, fontSize = 7.sp)
+                }
             }
             Icon(Icons.Default.Lock, contentDescription = "TLS-geschützte Verbindung", tint = Gold)
         }
@@ -281,9 +290,9 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                                 error = null
                                 scope.launch {
                                     try {
-                                        conversationId = withContext(Dispatchers.IO) {
-                                            BrotherhoodApi.getOrCreateConversation(token, member.id)
-                                        }
+                                        val peerKey = BrotherhoodApi.getDevicePublicKey(token, member.id)
+                                        peerPublicKey = peerKey
+                                        BrotherhoodApi.getOrCreateConversation(token, member.id)
                                     } catch (e: Exception) {
                                         error = e.message ?: "Chat konnte nicht geöffnet werden."
                                     } finally {
@@ -343,9 +352,13 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                         busy = true
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) { BrotherhoodApi.sendMessage(token, conversationId!!, clean) }
+                                withContext(Dispatchers.IO) {
+                                    val ownKey = myPublicKey ?: throw IllegalStateException("Eigener Geräteschlüssel fehlt.")
+                                    val otherKey = peerPublicKey ?: throw IllegalStateException("Geräteschlüssel des Empfängers fehlt.")
+                                    BrotherhoodApi.sendMessage(token, conversationId!!, clean, ownKey, otherKey)
+                                }
                                 draft = ""
-                                messages = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, conversationId!!) }
+                                messages = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, conversationId!!, myUserId ?: throw IllegalStateException("Benutzer-ID fehlt.")) }
                                 error = null
                             } catch (e: Exception) {
                                 error = e.message ?: "Nachricht konnte nicht gesendet werden."
@@ -361,7 +374,7 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
         }
         error?.let { Text(it, color = Blood, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) }
         Text(
-            "VERBINDUNG ÜBER TLS • KEINE ENDE-ZU-ENDE-VERSCHLÜSSELUNG",
+            "NEUE TEXTE E2E-VERSCHLÜSSELT • FINGERPRINT AUSSERHALB VERGLEICHEN",
             color = Blood, fontSize = 8.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
         )
     }

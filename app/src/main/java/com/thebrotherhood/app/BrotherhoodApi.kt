@@ -60,29 +60,53 @@ internal object BrotherhoodApi {
         return result.removeSurrounding("\"")
     }
 
-    fun loadMessages(token: String, conversationId: String): List<RemoteMessage> {
+    fun registerDeviceKey(token: String, publicKey: String) {
+        val userId = currentUserId(token)
+        request("/rest/v1/brotherhood_device_keys?on_conflict=user_id", token, "POST",
+            JSONObject().put("user_id", userId).put("public_key", publicKey).toString(),
+            "resolution=merge-duplicates,return=minimal")
+    }
+
+    fun getDevicePublicKey(token: String, userId: String): String {
+        val id = URLEncoder.encode(userId, "UTF-8")
+        val rows = JSONArray(request("/rest/v1/brotherhood_device_keys?user_id=eq.$id&select=public_key&limit=1", token))
+        if (rows.length() == 0) throw IllegalStateException("Das Mitglied hat die neue App-Version noch nicht geöffnet und keinen Geräteschlüssel registriert.")
+        return rows.getJSONObject(0).getString("public_key")
+    }
+
+    fun loadMessages(token: String, conversationId: String, myUserId: String): List<RemoteMessage> {
         val id = URLEncoder.encode(conversationId, "UTF-8")
         val rows = JSONArray(request(
-            "/rest/v1/brotherhood_messages?conversation_id=eq.$id&select=id,sender_id,body,created_at&order=created_at.asc&limit=300",
+            "/rest/v1/brotherhood_messages?conversation_id=eq.$id&select=id,sender_id,body,created_at,encryption_nonce,sender_wrapped_key,recipient_wrapped_key&order=created_at.asc&limit=300",
             token
         ))
         return (0 until rows.length()).map { i ->
             val row = rows.getJSONObject(i)
-            RemoteMessage(row.getString("id"), row.getString("sender_id"), row.getString("body"), row.getString("created_at"))
+            val senderId = row.getString("sender_id")
+            val body = row.getString("body")
+            val nonce = row.optString("encryption_nonce")
+            val displayBody = if (nonce.isBlank() || nonce == "null") body else {
+                val wrapped = if (senderId == myUserId) row.optString("sender_wrapped_key") else row.optString("recipient_wrapped_key")
+                runCatching { BrotherhoodCrypto.decrypt(body, nonce, wrapped) }
+                    .getOrElse { "🔒 Entschlüsselung fehlgeschlagen: ${it.message ?: "Geräteschlüssel nicht verfügbar"}" }
+            }
+            RemoteMessage(row.getString("id"), senderId, displayBody, row.getString("created_at"))
         }
     }
 
-    fun sendMessage(token: String, conversationId: String, body: String) {
+    fun sendMessage(token: String, conversationId: String, body: String, senderPublicKey: String, recipientPublicKey: String) {
         val senderId = currentUserId(token)
+        val encrypted = BrotherhoodCrypto.encrypt(body, senderPublicKey, recipientPublicKey)
         request(
-            "/rest/v1/brotherhood_messages",
-            token,
-            "POST",
+            "/rest/v1/brotherhood_messages", token, "POST",
             JSONObject()
                 .put("conversation_id", conversationId)
                 .put("sender_id", senderId)
                 .put("message_type", "text")
-                .put("body", body)
+                .put("body", encrypted.ciphertext)
+                .put("encryption_nonce", encrypted.nonce)
+                .put("sender_wrapped_key", encrypted.senderWrappedKey)
+                .put("recipient_wrapped_key", encrypted.recipientWrappedKey)
                 .toString(),
             "return=minimal"
         )
