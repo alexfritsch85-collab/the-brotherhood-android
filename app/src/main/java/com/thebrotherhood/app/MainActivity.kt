@@ -218,6 +218,7 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
     var conversationId by remember { mutableStateOf<String?>(null) }
     var messages by remember { mutableStateOf<List<RemoteMessage>>(emptyList()) }
     var draft by remember { mutableStateOf("") }
+    var showEmojiPicker by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -346,18 +347,39 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = draft, onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
-                    shape = RoundedCornerShape(14.dp), maxLines = 4,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
-                        focusedTextColor = Color.White, unfocusedTextColor = Color.White
+            Column(Modifier.fillMaxWidth()) {
+                if (showEmojiPicker) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf("😀", "😂", "😍", "🥰", "😉", "😎", "🤝", "👍", "👎", "🙏", "❤️", "🔥", "💪", "👏", "🎉", "😢").forEach { emoji ->
+                            Text(
+                                emoji,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .clickable { draft += emoji }
+                                    .padding(horizontal = 3.dp, vertical = 7.dp),
+                                fontSize = 21.sp
+                            )
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showEmojiPicker = !showEmojiPicker }) {
+                        Text("😊", fontSize = 25.sp)
+                    }
+                    OutlinedTextField(
+                        value = draft, onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
+                        shape = RoundedCornerShape(14.dp), maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                            focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                        )
                     )
-                )
-                Spacer(Modifier.width(8.dp))
-                IconButton(enabled = draft.isNotBlank() && !busy, onClick = {
+                    Spacer(Modifier.width(8.dp))
+                    IconButton(enabled = draft.isNotBlank() && !busy, onClick = {
                     val clean = draft.trim()
                     if (clean.isNotEmpty()) {
                         busy = true
@@ -378,8 +400,9 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                             }
                         }
                     }
-                }) {
-                    Icon(Icons.Default.Send, contentDescription = "Nachricht senden", tint = if (draft.isBlank()) Muted else Gold)
+                    }) {
+                        Icon(Icons.Default.Send, contentDescription = "Nachricht senden", tint = if (draft.isBlank()) Muted else Gold)
+                    }
                 }
             }
         }
