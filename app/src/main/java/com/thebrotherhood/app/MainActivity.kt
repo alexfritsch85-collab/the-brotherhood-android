@@ -2,6 +2,9 @@ package com.thebrotherhood.app
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaRecorder
+import android.Manifest
+import android.content.pm.PackageManager
 import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -227,6 +231,35 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var voiceFile by remember { mutableStateOf<java.io.File?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    fun beginVoiceRecording() {
+        try {
+            val file = java.io.File(context.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
+            val recorder = MediaRecorder()
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioEncodingBitRate(96000)
+            recorder.setAudioSamplingRate(44100)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            voiceRecorder = recorder
+            voiceFile = file
+            isRecording = true
+            error = null
+        } catch (e: Exception) {
+            voiceRecorder?.release()
+            voiceRecorder = null
+            isRecording = false
+            error = e.message ?: "Sprachaufnahme konnte nicht gestartet werden."
+        }
+    }
+    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) beginVoiceRecording() else error = "Mikrofonberechtigung wurde nicht erteilt."
+    }
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && conversationId != null) {
             busy = true
@@ -430,8 +463,40 @@ private fun CloudChatScreen(token: String, onBack: () -> Unit) {
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(enabled = !busy, onClick = { mediaPicker.launch("image/*") }) { Text("＋ BILD", color = Gold, fontSize = 11.sp) }
-                    TextButton(enabled = !busy, onClick = { mediaPicker.launch("audio/*") }) { Text("＋ SPRACHE", color = Gold, fontSize = 11.sp) }
-                    Text("E2E AES-256-GCM", color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                    TextButton(enabled = !busy, onClick = {
+                        if (!isRecording) {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginVoiceRecording()
+                            else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            try {
+                                voiceRecorder?.stop()
+                                voiceRecorder?.release()
+                                voiceRecorder = null
+                                isRecording = false
+                                val file = voiceFile ?: throw IllegalStateException("Aufnahme fehlt.")
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                                        withContext(Dispatchers.IO) {
+                                            BrotherhoodMediaApi.upload(token, conversationId!!, myUserId!!, selected!!.id,
+                                                bytes, "audio", "audio/mp4", file.name, myPublicKey!!, peerPublicKey!!)
+                                        }
+                                        mediaItems = withContext(Dispatchers.IO) { BrotherhoodMediaApi.list(token, conversationId!!) }
+                                        Toast.makeText(context, "Sprachnachricht verschlüsselt gesendet 🔒", Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Sprachnachricht konnte nicht gesendet werden."
+                                    } finally { busy = false; file.delete() }
+                                }
+                            } catch (e: Exception) {
+                                voiceRecorder?.release()
+                                voiceRecorder = null
+                                isRecording = false
+                                error = e.message ?: "Aufnahme konnte nicht abgeschlossen werden."
+                            }
+                        }
+                    }) { Text(if (isRecording) "■ STOPP & SENDEN" else "🎙 AUFNEHMEN", color = if (isRecording) Blood else Gold, fontSize = 11.sp) }
+                    TextButton(enabled = !busy, onClick = { mediaPicker.launch("audio/*") }) { Text("AUDIO", color = Gold, fontSize = 10.sp) }
                 }
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showEmojiPicker = !showEmojiPicker }) {
