@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -189,7 +192,12 @@ private fun BrotherhoodApp(context: Context) {
                     Spacer(Modifier.height(5.dp))
                     Text("Ein exklusiver Ort für deine Gespräche.", color = Muted, fontSize = 14.sp)
                     Spacer(Modifier.height(15.dp))
-                    MafiaArtwork(Modifier.fillMaxWidth().height(174.dp))
+                    Image(
+                        painter = painterResource(R.drawable.brotherhood_home),
+                        contentDescription = "THE BROTHERHOOD – Löwe mit goldener Krone und Brotherhood-Schriftzug",
+                        modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)),
+                        contentScale = ContentScale.Fit
+                    )
                     Spacer(Modifier.height(17.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("NACHRICHTEN", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
