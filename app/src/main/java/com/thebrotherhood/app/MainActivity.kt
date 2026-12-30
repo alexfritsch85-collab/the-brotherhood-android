@@ -56,36 +56,81 @@ private data class ChatMessage(val text: String, val mine: Boolean, val time: St
 private fun BrotherhoodApp(context: Context) {
     val authPrefs = remember { context.getSharedPreferences("brotherhood_auth", Context.MODE_PRIVATE) }
     var accessToken by remember { mutableStateOf(authPrefs.getString("access_token", null)) }
-    if (accessToken.isNullOrBlank()) {
+    var userId by remember { mutableStateOf(authPrefs.getString("user_id", null)) }
+
+    if (accessToken.isNullOrBlank() || userId.isNullOrBlank()) {
         LoginScreen(
-            onSignedIn = { token ->
-                authPrefs.edit().putString("access_token", token).apply()
-                accessToken = token
+            onSignedIn = { session ->
+                authPrefs.edit()
+                    .putString("access_token", session.accessToken)
+                    .putString("user_id", session.userId)
+                    .apply()
+                accessToken = session.accessToken
+                userId = session.userId
             }
         )
-        return
+    } else {
+        OnlineBrotherhoodScreen(
+            context = context,
+            token = accessToken!!,
+            userId = userId!!,
+            onSignOut = {
+                authPrefs.edit().clear().apply()
+                accessToken = null
+                userId = null
+            }
+        )
     }
-    var inChat by remember { mutableStateOf(false) }
+}
+
+@Composable
+private fun OnlineBrotherhoodScreen(
+    context: Context,
+    token: String,
+    userId: String,
+    onSignOut: () -> Unit
+) {
+    var accessStatus by remember { mutableStateOf<String?>(null) }
+    var inviteInput by remember { mutableStateOf("") }
+    var inviteCode by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
-    val prefs = remember { context.getSharedPreferences("brotherhood_chat", Context.MODE_PRIVATE) }
-    val messages = remember {
-        mutableStateListOf<ChatMessage>().apply {
-            val raw = prefs.getString("messages", "[]") ?: "[]"
-            runCatching {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    add(ChatMessage(o.getString("text"), o.getBoolean("mine"), o.getString("time")))
+    var busy by remember { mutableStateOf(false) }
+    var inChat by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val messages = remember { mutableStateListOf<OnlineBrotherhoodApi.Message>() }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    fun loadMessages() {
+        executor.execute {
+            try {
+                val result = OnlineBrotherhoodApi.loadMessages(token)
+                mainHandler.post {
+                    messages.clear()
+                    messages.addAll(result)
+                    error = ""
                 }
+            } catch (e: Exception) {
+                mainHandler.post { error = e.message ?: "Nachrichten konnten nicht geladen werden." }
             }
         }
     }
-    fun persist() {
-        val arr = JSONArray()
-        messages.forEach { m ->
-            arr.put(JSONObject().put("text", m.text).put("mine", m.mine).put("time", m.time))
+
+    LaunchedEffect(token) {
+        executor.execute {
+            try {
+                val status = OnlineBrotherhoodApi.profileStatus(token)
+                mainHandler.post {
+                    accessStatus = status
+                    if (status == "active") loadMessages()
+                }
+            } catch (e: Exception) {
+                mainHandler.post { error = e.message ?: "Verbindung zu Supabase fehlgeschlagen." }
+            }
         }
-        prefs.edit().putString("messages", arr.toString()).apply()
+    }
+    DisposableEffect(Unit) {
+        onDispose { executor.shutdown() }
     }
     BackHandler(inChat) { inChat = false }
 
@@ -93,145 +138,221 @@ private fun BrotherhoodApp(context: Context) {
         background = Ink, surface = Panel, primary = Gold, secondary = Blood,
         onBackground = Color(0xFFF4F0E8), onSurface = Color(0xFFF4F0E8)
     )) {
-        if (inChat) {
-            Column(Modifier.fillMaxSize().background(Ink)) {
-                Row(
-                    Modifier.fillMaxWidth().background(Panel).padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { inChat = false }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Zurück", tint = Gold)
-                    }
-                    MafiaCrest(Modifier.size(42.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("DEIN BRUDER", color = Gold, fontWeight = FontWeight.Black, fontSize = 15.sp)
-                        Text("LOKALER CHAT AUF DIESEM HANDY", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
-                    }
-                    Icon(Icons.Default.Lock, contentDescription = "Lokaler Verlauf", tint = Gold)
+        Column(Modifier.fillMaxSize().background(Ink)) {
+            Row(
+                Modifier.fillMaxWidth().background(Panel).padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MafiaCrest(Modifier.size(44.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("THE BROTHERHOOD", color = Gold, fontWeight = FontWeight.Black, fontSize = 16.sp)
+                    Text(
+                        when (accessStatus) {
+                            "active" -> "ONLINE • MITGLIEDERBEREICH"
+                            "pending" -> "EINLADUNG ERFORDERLICH"
+                            else -> "VERBINDUNG WIRD HERGESTELLT"
+                        },
+                        color = Muted, fontSize = 9.sp, letterSpacing = 1.sp
+                    )
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
-                if (messages.isEmpty()) {
-                    Column(Modifier.fillMaxSize().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        MafiaArtwork(Modifier.fillMaxWidth().height(190.dp))
-                        Spacer(Modifier.height(16.dp))
-                        Text("DER KREIS IST KLEIN.", color = Gold, fontWeight = FontWeight.Black, fontSize = 19.sp)
-                        Text("Schreib die erste Nachricht.", color = Muted, fontSize = 13.sp)
-                    }
-                } else {
-                    LazyColumn(
-                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                TextButton(onClick = onSignOut) { Text("ABMELDEN", color = Gold, fontSize = 10.sp) }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
+
+            when (accessStatus) {
+                null -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        item {
-                            Text("DEIN VERLAUF • NUR AUF DIESEM GERÄT", color = Blood, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        CircularProgressIndicator(color = Gold)
+                        Spacer(Modifier.height(16.dp))
+                        Text("BROTHERHOOD VERBINDUNG …", color = Gold, fontWeight = FontWeight.Bold)
+                        if (error.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(error, color = Blood, fontSize = 12.sp)
+                            TextButton(onClick = { error = ""; accessStatus = null }) {
+                                Text("ERNEUT VERSUCHEN", color = Gold)
+                            }
                         }
-                        items(messages) { m ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start) {
-                                Column(
-                                    Modifier.widthIn(max = 290.dp)
-                                        .background(if (m.mine) Color(0xFF332719) else Panel, RoundedCornerShape(14.dp))
-                                        .border(1.dp, if (m.mine) Gold.copy(alpha = .35f) else Color.White.copy(alpha = .07f), RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 13.dp, vertical = 9.dp)
-                                ) {
-                                    Text(m.text, color = Color(0xFFF4F0E8), fontSize = 14.sp)
-                                    Text(m.time, color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+                    }
+                }
+                "pending" -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        MafiaArtwork(Modifier.fillMaxWidth().height(170.dp))
+                        Spacer(Modifier.height(24.dp))
+                        Text("DU BIST FAST DRIN.", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Gib den Einladungscode eines Bruders ein, um dem Kreis beizutreten.", color = Muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(20.dp))
+                        OutlinedTextField(
+                            value = inviteInput, onValueChange = { inviteInput = it },
+                            modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            label = { Text("Einladungscode") },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Gold, unfocusedBorderColor = Muted,
+                                focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                            )
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            enabled = !busy && inviteInput.isNotBlank(),
+                            onClick = {
+                                busy = true
+                                error = ""
+                                executor.execute {
+                                    try {
+                                        OnlineBrotherhoodApi.acceptInvite(token, inviteInput)
+                                        val status = OnlineBrotherhoodApi.profileStatus(token)
+                                        mainHandler.post { accessStatus = status; busy = false; if (status == "active") loadMessages() }
+                                    } catch (e: Exception) {
+                                        mainHandler.post { error = e.message ?: "Einladung konnte nicht angenommen werden."; busy = false }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Blood, contentColor = Color.White)
+                        ) { Text(if (busy) "WIRD GEPRÜFT …" else "DEM KREIS BEITRETEN") }
+                        if (error.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(error, color = Blood, fontSize = 12.sp)
+                        }
+                    }
+                }
+                "active" -> {
+                    if (inChat) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { inChat = false }) { Text("‹ ZURÜCK", color = Gold) }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { loadMessages() }) { Text("AKTUALISIEREN", color = Gold) }
+                        }
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            items(messages, key = { it.id }) { message ->
+                                val mine = message.senderId == userId
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                                    Column(
+                                        Modifier.widthIn(max = 300.dp)
+                                            .background(if (mine) Color(0xFF332719) else Panel, RoundedCornerShape(14.dp))
+                                            .border(1.dp, if (mine) Gold.copy(alpha = .4f) else Color.White.copy(alpha = .08f), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 13.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(message.body ?: message.attachmentName ?: "Mediennachricht", color = Color(0xFFF4F0E8), fontSize = 14.sp)
+                                        Text(message.createdAt.take(16).replace("T", " "), color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = draft, onValueChange = { draft = it },
-                        modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
-                        shape = RoundedCornerShape(14.dp), maxLines = 4,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
-                            focusedTextColor = Color.White, unfocusedTextColor = Color.White
-                        )
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        enabled = draft.isNotBlank(),
-                        onClick = {
-                            val clean = draft.trim()
-                            if (clean.isNotEmpty()) {
-                                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-                                messages.add(ChatMessage(clean, true, time))
-                                persist()
-                                draft = ""
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = draft, onValueChange = { draft = it },
+                                modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
+                                shape = RoundedCornerShape(14.dp), maxLines = 4,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            IconButton(enabled = draft.isNotBlank() && !busy, onClick = {
+                                val textToSend = draft.trim()
+                                busy = true
+                                executor.execute {
+                                    try {
+                                        OnlineBrotherhoodApi.sendText(token, textToSend)
+                                        val result = OnlineBrotherhoodApi.loadMessages(token)
+                                        mainHandler.post { messages.clear(); messages.addAll(result); draft = ""; busy = false; error = "" }
+                                    } catch (e: Exception) {
+                                        mainHandler.post { error = e.message ?: "Nachricht konnte nicht gesendet werden."; busy = false }
+                                    }
+                                }
+                            }) { Icon(Icons.Default.Send, contentDescription = "Senden", tint = if (draft.isBlank()) Muted else Gold) }
+                        }
+                        if (error.isNotBlank()) Text(error, color = Blood, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                    } else {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                            Spacer(Modifier.height(22.dp))
+                            Text("DEIN KREIS. DEINE REGELN.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.height(8.dp))
+                            Text("Du bist online mit dem Brotherhood-Server verbunden.", color = Muted, fontSize = 13.sp)
+                            Spacer(Modifier.height(16.dp))
+                            MafiaArtwork(Modifier.fillMaxWidth().height(170.dp))
+                            Spacer(Modifier.height(20.dp))
+                            Text("DEIN GEMEINSAMER CHAT", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                    .background(Panel).border(1.dp, Gold.copy(alpha = .3f), RoundedCornerShape(16.dp))
+                                    .clickable { inChat = true; loadMessages() }.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("♛", color = Gold, fontSize = 28.sp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("BROTHERHOOD CHAT", color = Gold, fontWeight = FontWeight.Black)
+                                    Text("Gemeinsame Nachrichten öffnen", color = Muted, fontSize = 11.sp)
+                                }
+                                Text("ÖFFNEN ›", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
-                        }
-                    ) { Icon(Icons.Default.Send, contentDescription = "Nachricht lokal speichern", tint = if (draft.isBlank()) Muted else Gold) }
-                }
-                Text("HINWEIS: Noch keine Übertragung an ein anderes Handy.", color = Blood, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
-            }
-        } else {
-            Column(Modifier.fillMaxSize().background(Ink)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MafiaCrest(Modifier.size(54.dp))
-                    Spacer(Modifier.width(13.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("THE", color = Muted, fontSize = 10.sp, letterSpacing = 4.sp, fontWeight = FontWeight.Bold)
-                        Text("BROTHERHOOD", color = Gold, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                    }
-                    Icon(Icons.Default.Lock, contentDescription = "Privater Bereich", tint = Gold)
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
-                Column(Modifier.padding(horizontal = 20.dp)) {
-                    Spacer(Modifier.height(20.dp))
-                    Text("DEIN KREIS. DEINE REGELN.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Ein exklusiver Ort für deine Gespräche.", color = Muted, fontSize = 14.sp)
-                    Spacer(Modifier.height(15.dp))
-                    MafiaArtwork(Modifier.fillMaxWidth().height(174.dp))
-                    Spacer(Modifier.height(17.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("NACHRICHTEN", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Spacer(Modifier.weight(1f))
-                        Icon(Icons.Default.Groups, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("DEIN KREIS", color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .background(Panel).border(1.dp, Gold.copy(alpha = .25f), RoundedCornerShape(16.dp))
-                            .clickable { inChat = true }.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.size(48.dp).background(Blood, CircleShape), contentAlignment = Alignment.Center) {
-                            Text("♛", color = Gold, fontSize = 25.sp)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("DEIN BRUDER", color = Gold, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                            Text(if (messages.isEmpty()) "Tippen, um den Chat zu öffnen" else messages.last().text, color = Muted, fontSize = 11.sp, maxLines = 1)
-                        }
-                        Text("ÖFFNEN  ›", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = Blood)
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text("SICHERHEIT IM AUFBAU", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("Noch keine Ende-zu-Ende-Verschlüsselung oder Online-Übertragung.", color = Muted, fontSize = 10.sp)
+                            Spacer(Modifier.height(18.dp))
+                            Text("BRÜDER EINLADEN", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                enabled = !busy,
+                                onClick = {
+                                    busy = true
+                                    error = ""
+                                    executor.execute {
+                                        try {
+                                            val code = OnlineBrotherhoodApi.createInvite(token)
+                                            mainHandler.post { inviteCode = code; busy = false }
+                                        } catch (e: Exception) {
+                                            mainHandler.post { error = e.message ?: "Einladung konnte nicht erstellt werden."; busy = false }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Blood, contentColor = Color.White)
+                            ) { Text(if (busy) "BITTE WARTEN …" else "EINLADUNGSCODE ERSTELLEN") }
+                            inviteCode?.let { code ->
+                                Spacer(Modifier.height(10.dp))
+                                Text("Dein Code (7 Tage gültig, einmal nutzbar):", color = Muted, fontSize = 11.sp)
+                                Text(code, color = Gold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                OutlinedButton(onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Brotherhood Einladung", code))
+                                    val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_TEXT, "Du bist zu THE BROTHERHOOD eingeladen. Installiere die App und gib diesen Einladungscode ein: $code")
+                                    }
+                                    context.startActivity(android.content.Intent.createChooser(share, "Einladung teilen"))
+                                }, modifier = Modifier.fillMaxWidth()) { Text("CODE TEILEN", color = Gold) }
+                            }
+                            if (error.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(error, color = Blood, fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("BROTHERHOOD • ONLINE", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 14.dp))
                         }
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("BROTHERHOOD • 0.2.0", color = Muted, fontSize = 10.sp)
-                    Icon(Icons.Default.Settings, contentDescription = "Einstellungen folgen", tint = Muted, modifier = Modifier.size(17.dp))
+                else -> {
+                    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+                        Text("ZUGANG GESPERRT", color = Blood, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                        Text("Dein Mitgliedsstatus lautet: $accessStatus", color = Muted)
+                    }
                 }
             }
         }
