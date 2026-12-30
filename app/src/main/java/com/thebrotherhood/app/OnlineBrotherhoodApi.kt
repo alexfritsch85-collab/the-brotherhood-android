@@ -80,6 +80,75 @@ internal object OnlineBrotherhoodApi {
         )
     }
 
+    fun uploadAttachment(context: android.content.Context, token: String, uri: android.net.Uri): String {
+        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "attachment"
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw ApiException("Die ausgewählte Datei konnte nicht gelesen werden.")
+        if (bytes.size > 100 * 1024 * 1024) throw ApiException("Dateien dürfen höchstens 100 MB groß sein.")
+        val type = when {
+            mime.startsWith("image/") -> "image"
+            mime.startsWith("audio/") -> "audio"
+            mime.startsWith("video/") -> "video"
+            else -> "file"
+        }
+        val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
+        val objectPath = userId(token) + "/" + java.util.UUID.randomUUID().toString() + "_" + safeName
+        val encodedPath = objectPath.split("/").joinToString("/") {
+            URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+        }
+        val connection = (URL("$baseUrl/storage/v1/object/brotherhood-chat/$encodedPath").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 60000
+            doOutput = true
+            setRequestProperty("apikey", apiKey)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", mime)
+            setRequestProperty("x-upsert", "false")
+        }
+        try {
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw ApiException("Upload fehlgeschlagen (HTTP $status): $detail", status)
+            }
+        } finally {
+            connection.disconnect()
+        }
+        request(
+            "POST", "/rest/v1/brotherhood_messages",
+            JSONObject()
+                .put("sender_id", userId(token))
+                .put("message_type", type)
+                .put("attachment_path", objectPath)
+                .put("attachment_name", displayName)
+                .put("attachment_mime", mime),
+            token,
+            mapOf("Prefer" to "return=minimal")
+        )
+        return objectPath
+    }
+
+    fun signedAttachmentUrl(token: String, objectPath: String): String {
+        val encodedPath = objectPath.split("/").joinToString("/") {
+            URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+        }
+        val result = request(
+            "POST", "/storage/v1/object/sign/brotherhood-chat/$encodedPath",
+            JSONObject().put("expiresIn", 3600), token
+        )
+        val signed = result.optString("signedURL").ifBlank { result.optString("value") }
+        if (signed.isBlank()) throw ApiException("Download-Link konnte nicht erstellt werden.")
+        return if (signed.startsWith("http")) signed else "$baseUrl/storage/v1$signed"
+    }
+
     fun userId(token: String): String {
         val json = request("GET", "/auth/v1/user", null, token)
         return json.getString("id")
