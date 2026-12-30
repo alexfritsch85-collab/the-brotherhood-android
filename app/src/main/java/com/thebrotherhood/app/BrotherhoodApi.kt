@@ -73,11 +73,17 @@ internal object BrotherhoodApi {
     }
 
     fun sendMessage(token: String, conversationId: String, body: String) {
+        val senderId = currentUserId(token)
         request(
             "/rest/v1/brotherhood_messages",
             token,
             "POST",
-            JSONObject().put("conversation_id", conversationId).put("body", body).toString(),
+            JSONObject()
+                .put("conversation_id", conversationId)
+                .put("sender_id", senderId)
+                .put("message_type", "text")
+                .put("body", body)
+                .toString(),
             "return=minimal"
         )
     }

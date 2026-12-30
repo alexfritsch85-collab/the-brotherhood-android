@@ -1,5 +1,5 @@
--- THE BROTHERHOOD: private one-to-one chat foundation
--- Apply this file in Supabase SQL Editor as a project owner.
+-- THE BROTHERHOOD: additive private one-to-one chat foundation.
+-- Safe for the existing brotherhood_messages table: legacy rows and attachment columns are retained.
 
 create extension if not exists pgcrypto;
 
@@ -13,16 +13,33 @@ create table if not exists public.brotherhood_conversations (
   constraint brotherhood_unique_pair unique (user_a, user_b)
 );
 
-create table if not exists public.brotherhood_messages (
-  id uuid primary key default gen_random_uuid(),
-  conversation_id uuid not null references public.brotherhood_conversations(id) on delete cascade,
-  sender_id uuid not null references auth.users(id) on delete cascade,
-  body text not null check (char_length(body) between 1 and 5000),
-  created_at timestamptz not null default now()
-);
+-- Keep the existing message table and all its legacy columns/data.
+-- Old messages remain unassigned (conversation_id NULL); new DM messages get a conversation ID.
+alter table public.brotherhood_messages
+  add column if not exists conversation_id uuid;
+
+alter table public.brotherhood_messages
+  add column if not exists created_at timestamptz not null default now();
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'brotherhood_messages_conversation_id_fkey'
+      and conrelid = 'public.brotherhood_messages'::regclass
+  ) then
+    alter table public.brotherhood_messages
+      add constraint brotherhood_messages_conversation_id_fkey
+      foreign key (conversation_id)
+      references public.brotherhood_conversations(id)
+      on delete cascade;
+  end if;
+end $$;
 
 create index if not exists brotherhood_messages_conversation_created
-  on public.brotherhood_messages (conversation_id, created_at);
+  on public.brotherhood_messages (conversation_id, created_at)
+  where conversation_id is not null;
 
 alter table public.brotherhood_conversations enable row level security;
 alter table public.brotherhood_messages enable row level security;
@@ -35,16 +52,21 @@ create policy "members can read their conversations"
 drop policy if exists "members can read conversation messages" on public.brotherhood_messages;
 create policy "members can read conversation messages"
   on public.brotherhood_messages for select to authenticated
-  using (exists (
-    select 1 from public.brotherhood_conversations c
-    where c.id = conversation_id and auth.uid() in (c.user_a, c.user_b)
-  ));
+  using (
+    conversation_id is not null
+    and exists (
+      select 1 from public.brotherhood_conversations c
+      where c.id = conversation_id and auth.uid() in (c.user_a, c.user_b)
+    )
+  );
 
 drop policy if exists "members can send as themselves" on public.brotherhood_messages;
 create policy "members can send as themselves"
   on public.brotherhood_messages for insert to authenticated
   with check (
-    sender_id = auth.uid() and exists (
+    sender_id = auth.uid()
+    and conversation_id is not null
+    and exists (
       select 1 from public.brotherhood_conversations c
       where c.id = conversation_id and auth.uid() in (c.user_a, c.user_b)
     )
@@ -77,7 +99,10 @@ declare
 begin
   if me is null then raise exception 'Authentication required'; end if;
   if other_user is null or other_user = me then raise exception 'Choose another member'; end if;
-  if not exists (select 1 from auth.users u where u.id = other_user and u.email_confirmed_at is not null) then
+  if not exists (
+    select 1 from auth.users u
+    where u.id = other_user and u.email_confirmed_at is not null
+  ) then
     raise exception 'Member not found';
   end if;
   low_id := least(me, other_user);
