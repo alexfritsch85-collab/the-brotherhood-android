@@ -76,6 +76,15 @@ Deno.serve(async (req) => {
       if (profileError || profile?.access_status !== "active") {
         return json({ error: "Nur aktive Mitglieder dürfen Einladungen erstellen" }, 403);
       }
+    } else {
+      // Bootstrap the first signed-in account as the founding member.
+      const { error: activateFounderError } = await admin
+        .from("profiles")
+        .update({ access_status: "active" })
+        .eq("id", user.id);
+      if (activateFounderError) {
+        return json({ error: "Gründerkonto konnte nicht aktiviert werden. Bitte Profilanlage prüfen." }, 409);
+      }
     }
 
     const code = makeCode();
