@@ -1,0 +1,84 @@
+package com.thebrotherhood.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+internal data class BrotherhoodMember(val id: String, val email: String)
+internal data class RemoteMessage(val id: String, val senderId: String, val body: String, val createdAt: String)
+
+internal object BrotherhoodApi {
+    private const val BASE = BuildConfig.SUPABASE_URL
+    private const val KEY = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+
+    private fun request(path: String, token: String, method: String = "GET", body: String? = null, prefer: String? = null): String {
+        val connection = (URL("$BASE$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty("apikey", KEY)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            if (prefer != null) setRequestProperty("Prefer", prefer)
+            if (body != null) doOutput = true
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                val detail = runCatching { JSONObject(response).optString("message").ifBlank { response } }.getOrDefault(response)
+                throw IllegalStateException("Serverfehler ($status): $detail")
+            }
+            return response
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun currentUserId(token: String): String =
+        JSONObject(request("/auth/v1/user", token)).getString("id")
+
+    fun listMembers(token: String): List<BrotherhoodMember> {
+        val rows = JSONArray(request("/rest/v1/rpc/brotherhood_list_members", token, "POST", "{}"))
+        return (0 until rows.length()).map { i ->
+            val row = rows.getJSONObject(i)
+            BrotherhoodMember(row.getString("user_id"), row.optString("email", "Mitglied"))
+        }
+    }
+
+    fun getOrCreateConversation(token: String, otherUserId: String): String {
+        val result = request(
+            "/rest/v1/rpc/brotherhood_get_or_create_dm",
+            token,
+            "POST",
+            JSONObject().put("other_user", otherUserId).toString()
+        ).trim()
+        return result.removeSurrounding("\"")
+    }
+
+    fun loadMessages(token: String, conversationId: String): List<RemoteMessage> {
+        val id = URLEncoder.encode(conversationId, "UTF-8")
+        val rows = JSONArray(request(
+            "/rest/v1/brotherhood_messages?conversation_id=eq.$id&select=id,sender_id,body,created_at&order=created_at.asc&limit=300",
+            token
+        ))
+        return (0 until rows.length()).map { i ->
+            val row = rows.getJSONObject(i)
+            RemoteMessage(row.getString("id"), row.getString("sender_id"), row.getString("body"), row.getString("created_at"))
+        }
+    }
+
+    fun sendMessage(token: String, conversationId: String, body: String) {
+        request(
+            "/rest/v1/brotherhood_messages",
+            token,
+            "POST",
+            JSONObject().put("conversation_id", conversationId).put("body", body).toString(),
+            "return=minimal"
+        )
+    }
+}
