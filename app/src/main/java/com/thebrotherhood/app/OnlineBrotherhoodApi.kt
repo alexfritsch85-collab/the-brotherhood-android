@@ -77,7 +77,7 @@ internal object OnlineBrotherhoodApi {
     fun sendText(token: String, text: String) {
         request(
             "POST", "/rest/v1/brotherhood_messages",
-            JSONObject().put("body", text.trim()).put("message_type", "text"),
+            JSONObject().put("sender_id", userId(token)).put("body", text.trim()).put("message_type", "text"),
             token,
             mapOf("Prefer" to "return=minimal")
         )
