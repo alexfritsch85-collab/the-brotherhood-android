@@ -39,6 +39,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Ink = Color(0xFF090909)
 private val Panel = Color(0xFF171717)
@@ -97,31 +102,11 @@ private fun BrotherhoodApp(context: Context) {
         onBackground = Color(0xFFF4F0E8), onSurface = Color(0xFFF4F0E8)
     )) {
         if (inChat) {
-            Column(Modifier.fillMaxSize().background(Ink)) {
-                Row(
-                    Modifier.fillMaxWidth().background(Panel).padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { inChat = false }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Zurück", tint = Gold)
-                    }
-                    MafiaCrest(Modifier.size(42.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("DEIN BRUDER", color = Gold, fontWeight = FontWeight.Black, fontSize = 15.sp)
-                        Text("LOKALER CHAT AUF DIESEM HANDY", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
-                    }
-                    Icon(Icons.Default.Lock, contentDescription = "Lokaler Verlauf", tint = Gold)
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
-                if (messages.isEmpty()) {
-                    Column(Modifier.fillMaxSize().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        MafiaArtwork(Modifier.fillMaxWidth().height(190.dp))
-                        Spacer(Modifier.height(16.dp))
-                        Text("DER KREIS IST KLEIN.", color = Gold, fontWeight = FontWeight.Black, fontSize = 19.sp)
-                        Text("Schreib die erste Nachricht.", color = Muted, fontSize = 13.sp)
-                    }
-                } else {
+            CloudChatScreen(
+                token = accessToken!!,
+                onBack = { inChat = false }
+            )
+        } else {
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(9.dp)
@@ -243,6 +228,174 @@ private fun BrotherhoodApp(context: Context) {
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun CloudChatScreen(token: String, onBack: () -> Unit) {
+    var myUserId by remember { mutableStateOf<String?>(null) }
+    var members by remember { mutableStateOf<List<BrotherhoodMember>>(emptyList()) }
+    var selected by remember { mutableStateOf<BrotherhoodMember?>(null) }
+    var conversationId by remember { mutableStateOf<String?>(null) }
+    var messages by remember { mutableStateOf<List<RemoteMessage>>(emptyList()) }
+    var draft by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(token) {
+        busy = true
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val me = BrotherhoodApi.currentUserId(token)
+                me to BrotherhoodApi.listMembers(token)
+            }
+            myUserId = result.first
+            members = result.second
+        } catch (e: Exception) {
+            error = e.message ?: "Mitglieder konnten nicht geladen werden."
+        } finally {
+            busy = false
+        }
+    }
+
+    LaunchedEffect(conversationId, token) {
+        val id = conversationId ?: return@LaunchedEffect
+        while (isActive) {
+            try {
+                val latest = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, id) }
+                messages = latest
+                error = null
+            } catch (e: Exception) {
+                error = e.message ?: "Nachrichten konnten nicht geladen werden."
+            }
+            delay(4000)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        Row(
+            Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { if (conversationId != null) { conversationId = null; selected = null; messages = emptyList() } else onBack() }) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Zurück", tint = Gold)
+            }
+            MafiaCrest(Modifier.size(40.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(selected?.email ?: "DEIN KREIS", color = Gold, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                Text(if (conversationId == null) "PRIVATER MITGLIEDERCHAT" else "VERSCHLÜSSELT? NEIN • TLS-VERBINDUNG", color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
+            }
+            Icon(Icons.Default.Lock, contentDescription = "TLS-geschützte Verbindung", tint = Gold)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Gold.copy(alpha = .4f)))
+        if (conversationId == null) {
+            Column(Modifier.fillMaxSize().padding(18.dp)) {
+                Text("MITGLIED AUSWÄHLEN", color = Gold, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.height(6.dp))
+                Text("Wähle einen bestätigten Brotherhood-Account für einen privaten Einzelchat.", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(14.dp))
+                if (busy) {
+                    CircularProgressIndicator(color = Gold, modifier = Modifier.size(26.dp))
+                } else if (members.isEmpty() && error == null) {
+                    Text("Noch keine weiteren bestätigten Mitglieder gefunden.", color = Muted, fontSize = 13.sp)
+                }
+                members.forEach { member ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(Panel)
+                            .border(1.dp, Gold.copy(alpha = .22f), RoundedCornerShape(14.dp))
+                            .clickable {
+                                selected = member
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    try {
+                                        conversationId = withContext(Dispatchers.IO) {
+                                            BrotherhoodApi.getOrCreateConversation(token, member.id)
+                                        }
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Chat konnte nicht geöffnet werden."
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(42.dp).background(Blood, CircleShape), contentAlignment = Alignment.Center) {
+                            Text("♛", color = Gold, fontSize = 22.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(member.email, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(Modifier.weight(1f))
+                        Text("ÖFFNEN ›", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                if (messages.isEmpty()) {
+                    item { Text("DER KREIS IST KLEIN. Schreib die erste Nachricht.", color = Muted, fontSize = 12.sp) }
+                }
+                items(messages) { message ->
+                    val mine = message.senderId == myUserId
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                        Column(
+                            Modifier.widthIn(max = 300.dp)
+                                .background(if (mine) Color(0xFF332719) else Panel, RoundedCornerShape(14.dp))
+                                .border(1.dp, if (mine) Gold.copy(alpha = .35f) else Color.White.copy(alpha = .07f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 13.dp, vertical = 9.dp)
+                        ) {
+                            Text(message.body, color = Color(0xFFF4F0E8), fontSize = 14.sp)
+                            Text(message.createdAt.replace("T", " ").take(16), color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = draft, onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f), placeholder = { Text("Nachricht schreiben …", color = Muted) },
+                    shape = RoundedCornerShape(14.dp), maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Gold, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                        focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                    )
+                )
+                Spacer(Modifier.width(8.dp))
+                IconButton(enabled = draft.isNotBlank() && !busy, onClick = {
+                    val clean = draft.trim()
+                    if (clean.isNotEmpty()) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { BrotherhoodApi.sendMessage(token, conversationId!!, clean) }
+                                draft = ""
+                                messages = withContext(Dispatchers.IO) { BrotherhoodApi.loadMessages(token, conversationId!!) }
+                                error = null
+                            } catch (e: Exception) {
+                                error = e.message ?: "Nachricht konnte nicht gesendet werden."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                }) {
+                    Icon(Icons.Default.Send, contentDescription = "Nachricht senden", tint = if (draft.isBlank()) Muted else Gold)
+                }
+            }
+        }
+        error?.let { Text(it, color = Blood, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) }
+        Text(
+            "VERBINDUNG ÜBER TLS • KEINE ENDE-ZU-ENDE-VERSCHLÜSSELUNG",
+            color = Blood, fontSize = 8.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
+        )
     }
 }
 
