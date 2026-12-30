@@ -101,6 +101,37 @@ internal object BrotherhoodCrypto {
         return String(aes.doFinal(Base64.decode(ciphertextBase64, Base64.DEFAULT)), Charsets.UTF_8)
     }
 
+
+    fun encryptBytes(plainBytes: ByteArray, senderPublicKeyBase64: String, recipientPublicKeyBase64: String): EncryptedPayload {
+        val aes = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, aes)
+        val encrypted = cipher.doFinal(plainBytes)
+        fun wrap(keyBase64: String): String {
+            val rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+            rsa.init(Cipher.ENCRYPT_MODE, decodePublicKey(keyBase64), oaep)
+            return Base64.encodeToString(rsa.doFinal(aes.encoded), Base64.NO_WRAP)
+        }
+        return EncryptedPayload(
+            Base64.encodeToString(encrypted, Base64.NO_WRAP),
+            Base64.encodeToString(cipher.iv, Base64.NO_WRAP),
+            wrap(senderPublicKeyBase64),
+            wrap(recipientPublicKeyBase64)
+        )
+    }
+
+    fun decryptBytes(ciphertext: ByteArray, nonceBase64: String, wrappedKeyBase64: String): ByteArray {
+        val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val privateKey = store.getKey(KEY_ALIAS, null) as? java.security.PrivateKey
+            ?: throw IllegalStateException("Privater Geräteschlüssel fehlt.")
+        val rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+        rsa.init(Cipher.DECRYPT_MODE, privateKey, oaep)
+        val rawKey = rsa.doFinal(Base64.decode(wrappedKeyBase64, Base64.DEFAULT))
+        val aes = Cipher.getInstance("AES/GCM/NoPadding")
+        aes.init(Cipher.DECRYPT_MODE, SecretKeySpec(rawKey, "AES"), GCMParameterSpec(128, Base64.decode(nonceBase64, Base64.DEFAULT)))
+        return aes.doFinal(ciphertext)
+    }
+
     private fun decodePublicKey(encoded: String): PublicKey =
         KeyFactory.getInstance("RSA").generatePublic(
             X509EncodedKeySpec(Base64.decode(encoded, Base64.DEFAULT))
