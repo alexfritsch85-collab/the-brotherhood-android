@@ -54,6 +54,17 @@ private data class ChatMessage(val text: String, val mine: Boolean, val time: St
 
 @Composable
 private fun BrotherhoodApp(context: Context) {
+    val authPrefs = remember { context.getSharedPreferences("brotherhood_auth", Context.MODE_PRIVATE) }
+    var accessToken by remember { mutableStateOf(authPrefs.getString("access_token", null)) }
+    if (accessToken.isNullOrBlank()) {
+        LoginScreen(
+            onSignedIn = { token ->
+                authPrefs.edit().putString("access_token", token).apply()
+                accessToken = token
+            }
+        )
+        return
+    }
     var inChat by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     val prefs = remember { context.getSharedPreferences("brotherhood_chat", Context.MODE_PRIVATE) }
@@ -272,5 +283,100 @@ private fun MafiaArtwork(modifier: Modifier = Modifier) {
         drawPath(crown, Gold)
         drawRect(Gold, Offset(w * .43f, h * .19f), Size(w * .14f, h * .025f))
         drawRect(Gold.copy(alpha = .5f), Offset(w * .08f, h * .91f), Size(w * .84f, 1.dp.toPx()))
+    }
+}
+
+
+@Composable
+private fun LoginScreen(onSignedIn: (String) -> Unit) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("Melde dich mit deinem Brotherhood-Konto an.") }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    Column(
+        Modifier.fillMaxSize().background(Ink).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        MafiaCrest(Modifier.size(76.dp))
+        Spacer(Modifier.height(18.dp))
+        Text("THE BROTHERHOOD", color = Gold, fontWeight = FontWeight.Black, fontSize = 23.sp)
+        Text("MITGLIEDERZUGANG", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
+        Spacer(Modifier.height(28.dp))
+        OutlinedTextField(
+            value = email, onValueChange = { email = it },
+            label = { Text("E-Mail") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Gold, unfocusedBorderColor = Muted,
+                focusedTextColor = Color.White, unfocusedTextColor = Color.White
+            )
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = password, onValueChange = { password = it },
+            label = { Text("Passwort") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Gold, unfocusedBorderColor = Muted,
+                focusedTextColor = Color.White, unfocusedTextColor = Color.White
+            )
+        )
+        Spacer(Modifier.height(18.dp))
+        Button(
+            enabled = !busy && email.isNotBlank() && password.isNotBlank(),
+            onClick = {
+                busy = true
+                message = "Anmeldung wird geprüft …"
+                executor.execute {
+                    var resultToken: String? = null
+                    var errorText = "Anmeldung fehlgeschlagen."
+                    try {
+                        val url = java.net.URL("${BuildConfig.SUPABASE_URL}/auth/v1/token?grant_type=password")
+                        val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 15000
+                            readTimeout = 15000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json")
+                            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                        }
+                        val payload = JSONObject().put("email", email.trim()).put("password", password).toString()
+                        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                        val status = conn.responseCode
+                        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                        val response = stream.bufferedReader().use { it.readText() }
+                        if (status in 200..299) {
+                            resultToken = JSONObject(response).optString("access_token").takeIf { it.isNotBlank() }
+                            if (resultToken == null) errorText = "Keine Sitzung vom Server erhalten."
+                        } else {
+                            errorText = when (status) {
+                                400, 401 -> "E-Mail oder Passwort ist falsch. Prüfe auch die E-Mail-Bestätigung."
+                                else -> "Supabase-Fehler ($status): Anmeldung nicht möglich."
+                            }
+                        }
+                        conn.disconnect()
+                    } catch (_: Exception) {
+                        errorText = "Verbindung fehlgeschlagen. Bitte Internet und Projekt-URL prüfen."
+                    }
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        busy = false
+                        if (resultToken != null) onSignedIn(resultToken!!)
+                        else message = errorText
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Blood, contentColor = Color.White)
+        ) {
+            Text(if (busy) "BITTE WARTEN …" else "ANMELDEN", fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(message, color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(22.dp))
+        Text("Zugang nur für eingeladene Mitglieder.", color = Gold, fontSize = 11.sp)
     }
 }
