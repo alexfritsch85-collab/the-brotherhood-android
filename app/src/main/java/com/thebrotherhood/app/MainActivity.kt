@@ -70,6 +70,7 @@ private fun BrotherhoodApp(context: Context) {
     var accessToken by remember { mutableStateOf(authPrefs.getString("access_token", null)) }
     var inChat by remember { mutableStateOf(false) }
     var showInvite by remember { mutableStateOf(false) }
+    var showProfile by remember { mutableStateOf(false) }
 
     if (accessToken.isNullOrBlank()) {
         LoginScreen(
@@ -82,7 +83,7 @@ private fun BrotherhoodApp(context: Context) {
         return
     }
 
-    BackHandler(inChat || showInvite) { if (showInvite) showInvite = false else inChat = false }
+    BackHandler(inChat || showInvite || showProfile) { if (showProfile) showProfile = false else if (showInvite) showInvite = false else inChat = false }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -94,7 +95,9 @@ private fun BrotherhoodApp(context: Context) {
             onSurface = Color(0xFFF4F0E8)
         )
     ) {
-        if (showInvite) {
+        if (showProfile) {
+            ProfileScreen(token = accessToken!!, onBack = { showProfile = false })
+        } else if (showInvite) {
             InviteScreen(token = accessToken!!, onBack = { showInvite = false })
         } else if (inChat) {
             CloudChatScreen(
@@ -193,7 +196,11 @@ private fun BrotherhoodApp(context: Context) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("BROTHERHOOD • 0.2.0", color = Muted, fontSize = 10.sp)
-                    Icon(Icons.Default.Settings, contentDescription = "Einstellungen folgen", tint = Muted, modifier = Modifier.size(17.dp))
+                    Row(Modifier.clickable { showProfile = true }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Settings, contentDescription = "Profil öffnen", tint = Gold, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("PROFIL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
