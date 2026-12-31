@@ -93,7 +93,7 @@ private fun BrotherhoodApp(context: Context) {
         val token = accessToken
         if (!token.isNullOrBlank()) {
             FirebaseMessaging.getInstance().token.addOnSuccessListener { fcmToken ->
-                kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                     runCatching { BrotherhoodApi.registerPushToken(token, fcmToken) }
                 }
             }
