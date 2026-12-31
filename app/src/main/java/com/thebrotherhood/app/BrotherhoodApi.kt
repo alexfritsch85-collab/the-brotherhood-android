@@ -119,6 +119,45 @@ internal object BrotherhoodApi {
             "resolution=merge-duplicates,return=minimal")
     }
 
+    fun refreshSession(refreshToken: String): JSONObject {
+        val connection = (URL("$BASE/auth/v1/token?grant_type=refresh_token").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty("apikey", KEY)
+            setRequestProperty("Content-Type", "application/json")
+            doOutput = true
+        }
+        try {
+            val payload = JSONObject().put("refresh_token", refreshToken).toString()
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IllegalStateException("Sitzung konnte nicht erneuert werden ($status). Bitte erneut anmelden.")
+            return JSONObject(response)
+        } finally { connection.disconnect() }
+    }
+
+    fun createInvitationWithSession(context: android.content.Context): Pair<String, String> {
+        val prefs = context.getSharedPreferences("brotherhood_auth", android.content.Context.MODE_PRIVATE)
+        var access = prefs.getString("access_token", null)
+            ?: throw IllegalStateException("Bitte melde dich erneut an.")
+        try {
+            return createInvitation(access)
+        } catch (e: Exception) {
+            if (!e.message.orEmpty().contains("(401)")) throw e
+            val refresh = prefs.getString("refresh_token", null)
+                ?: throw IllegalStateException("Deine Sitzung ist abgelaufen. Bitte einmal abmelden und erneut anmelden.")
+            val renewed = refreshSession(refresh)
+            access = renewed.optString("access_token").takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Supabase hat kein neues Sitzungstoken geliefert.")
+            val newRefresh = renewed.optString("refresh_token").ifBlank { refresh }
+            prefs.edit().putString("access_token", access).putString("refresh_token", newRefresh).apply()
+            return createInvitation(access)
+        }
+    }
+
     fun createInvitation(token: String): Pair<String, String> {
         val response = JSONObject(request(
             "/functions/v1/invitation",
