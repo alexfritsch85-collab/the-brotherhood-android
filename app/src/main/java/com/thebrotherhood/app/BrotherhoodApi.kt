@@ -111,6 +111,13 @@ internal object BrotherhoodApi {
             "return=minimal"
         )
     }
+    fun registerPushToken(token: String, fcmToken: String) {
+        val userId = currentUserId(token)
+        request("/rest/v1/brotherhood_push_tokens?on_conflict=user_id", token, "POST",
+            JSONObject().put("user_id", userId).put("fcm_token", fcmToken).put("updated_at", java.time.Instant.now().toString()).toString(),
+            "resolution=merge-duplicates,return=minimal")
+    }
+
     fun createInvitation(token: String): Pair<String, String> {
         val response = JSONObject(request(
             "/functions/v1/super-worker",
