@@ -120,7 +120,7 @@ internal object BrotherhoodApi {
 
     fun createInvitation(token: String): Pair<String, String> {
         val response = JSONObject(request(
-            "/functions/v1/super-worker",
+            "/functions/v1/invitation",
             token,
             "POST",
             JSONObject().put("action", "create").toString()
