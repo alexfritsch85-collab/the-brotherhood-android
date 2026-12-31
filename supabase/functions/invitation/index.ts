@@ -60,30 +60,38 @@ Deno.serve(async (req) => {
 
   if (payload.action === "create") {
     const { count, error: countError } = await admin
-      .from("profiles")
-      .select("id", { count: "exact", head: true })
+      .from("brotherhood_members")
+      .select("user_id", { count: "exact", head: true })
       .eq("access_status", "active");
-    if (countError) return json({ error: "Mitgliederstatus konnte nicht geprüft werden" }, 500);
+    if (countError) {
+      console.error("Active member count failed:", countError);
+      return json({ error: "Mitgliederstatus konnte nicht geprüft werden" }, 500);
+    }
 
-    // Bootstrap: the first authenticated account may create the first invitation.
-    // Once a member is active, only active members may create further invitations.
     if ((count ?? 0) > 0) {
-      const { data: profile, error: profileError } = await admin
-        .from("profiles")
+      const { data: member, error: memberError } = await admin
+        .from("brotherhood_members")
         .select("access_status")
-        .eq("id", user.id)
+        .eq("user_id", user.id)
         .maybeSingle();
-      if (profileError || profile?.access_status !== "active") {
+      if (memberError) {
+        console.error("Member lookup failed:", memberError);
+        return json({ error: "Mitgliederstatus konnte nicht geprüft werden" }, 500);
+      }
+      if (member?.access_status !== "active") {
         return json({ error: "Nur aktive Mitglieder dürfen Einladungen erstellen" }, 403);
       }
     } else {
-      // Bootstrap the first signed-in account as the founding member.
-      const { error: activateFounderError } = await admin
-        .from("profiles")
-        .update({ access_status: "active" })
-        .eq("id", user.id);
-      if (activateFounderError) {
-        return json({ error: "Gründerkonto konnte nicht aktiviert werden. Bitte Profilanlage prüfen." }, 409);
+      const { error: founderError } = await admin
+        .from("brotherhood_members")
+        .upsert({
+          user_id: user.id,
+          access_status: "active",
+          activated_at: new Date().toISOString(),
+        }, { onConflict: "user_id" });
+      if (founderError) {
+        console.error("Founder activation failed:", founderError);
+        return json({ error: "Gründerkonto konnte nicht aktiviert werden" }, 409);
       }
     }
 
@@ -96,7 +104,10 @@ Deno.serve(async (req) => {
       created_by: user.id,
       expires_at: expiresAt,
     });
-    if (error) return json({ error: "Einladung konnte nicht erstellt werden" }, 500);
+    if (error) {
+      console.error("Invitation insert failed:", error);
+      return json({ error: "Einladung konnte nicht erstellt werden" }, 500);
+    }
     return json({ code, expires_at: expiresAt });
   }
 
@@ -117,16 +128,16 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (findError || !invitation) return json({ error: "Einladungscode ist ungültig, abgelaufen oder bereits benutzt" }, 400);
 
-    const { data: profile, error: profileReadError } = await admin
-      .from("profiles")
-      .select("id")
-      .eq("id", user.id)
+    const { data: existingMember, error: memberReadError } = await admin
+      .from("brotherhood_members")
+      .select("user_id")
+      .eq("user_id", user.id)
       .maybeSingle();
-    if (profileReadError || !profile) {
-      return json({ error: "Dein Profil ist noch nicht angelegt. Bitte bestätige zuerst deine E-Mail und melde dich erneut an." }, 409);
+    if (memberReadError) {
+      console.error("Member row lookup failed:", memberReadError);
+      return json({ error: "Mitgliedskonto konnte nicht geprüft werden" }, 500);
     }
 
-    // Conditional update makes redemption one-time even if two devices submit together.
     const { data: consumed, error: consumeError } = await admin
       .from("invitations")
       .update({ used_at: now, accepted_user_id: user.id })
@@ -138,10 +149,16 @@ Deno.serve(async (req) => {
     if (consumeError || !consumed) return json({ error: "Einladungscode wurde bereits verwendet oder ist abgelaufen" }, 409);
 
     const { error: activateError } = await admin
-      .from("profiles")
-      .update({ access_status: "active" })
-      .eq("id", user.id);
-    if (activateError) return json({ error: "Einladung eingelöst, aber Profilaktivierung fehlgeschlagen. Bitte Support kontaktieren." }, 500);
+      .from("brotherhood_members")
+      .upsert({
+        user_id: user.id,
+        access_status: "active",
+        activated_at: now,
+      }, { onConflict: "user_id" });
+    if (activateError) {
+      console.error("Member activation failed:", activateError, "existing:", !!existingMember);
+      return json({ error: "Einladung eingelöst, aber Mitgliedsaktivierung fehlgeschlagen. Bitte Support kontaktieren." }, 500);
+    }
 
     return json({ success: true });
   }
