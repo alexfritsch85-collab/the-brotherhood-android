@@ -44,21 +44,20 @@ Deno.serve(async req => {
   try { payload = await req.json(); } catch { return json({ error: "Ungültige Anfrage" }, 400); }
 
   if (payload.action === "create") {
-    const { count, error: countError } = await admin
-      .from("brotherhood_members").select("user_id", { count: "exact", head: true }).eq("access_status", "active");
-    if (countError) return json({ error: "Mitgliederstatus konnte nicht geprüft werden", detail: countError.message }, 500);
-
-    if ((count ?? 0) > 0) {
-      const { data: member, error } = await admin.from("brotherhood_members")
-        .select("access_status").eq("user_id", user.id).maybeSingle();
-      if (error) return json({ error: "Mitgliederstatus konnte nicht geprüft werden", detail: error.message }, 500);
-      if (member?.access_status !== "active") return json({ error: "Nur aktive Mitglieder dürfen Einladungen erstellen" }, 403);
-    } else {
-      const { error } = await admin.from("brotherhood_members").upsert(
-        { user_id: user.id, access_status: "active", activated_at: new Date().toISOString() },
-        { onConflict: "user_id" },
-      );
-      if (error) return json({ error: "Gründerkonto konnte nicht aktiviert werden", detail: error.message }, 500);
+    // Check/activate the caller through a SECURITY DEFINER RPC. This avoids
+    // relying on service-role table reads for membership authorization.
+    const { data: isActiveMember, error: membershipError } = await userClient.rpc(
+      "brotherhood_prepare_invitation_creator",
+    );
+    if (membershipError) {
+      console.error("Invitation membership RPC failed:", membershipError);
+      return json({
+        error: "Mitgliederstatus konnte nicht geprüft werden",
+        detail: membershipError.message,
+      }, 500);
+    }
+    if (isActiveMember !== true) {
+      return json({ error: "Nur aktive Mitglieder dürfen Einladungen erstellen" }, 403);
     }
 
     const code = makeCode();
