@@ -9,6 +9,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
 import android.os.Bundle
+import android.os.Build
+import com.google.firebase.messaging.FirebaseMessaging
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -71,6 +73,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { BrotherhoodApp(this) }
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4101)
+        }
     }
 }
 
@@ -83,6 +88,17 @@ private fun BrotherhoodApp(context: Context) {
     var inChat by remember { mutableStateOf(false) }
     var showInvite by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
+
+    LaunchedEffect(accessToken) {
+        val token = accessToken
+        if (!token.isNullOrBlank()) {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { fcmToken ->
+                kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                    runCatching { BrotherhoodApi.registerPushToken(token, fcmToken) }
+                }
+            }
+        }
+    }
 
     if (accessToken.isNullOrBlank()) {
         LoginScreen(
