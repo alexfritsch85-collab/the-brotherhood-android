@@ -111,6 +111,7 @@ internal object BrotherhoodApi {
             "return=minimal"
         )
     }
+
     fun registerPushToken(token: String, fcmToken: String) {
         val userId = currentUserId(token)
         request("/rest/v1/brotherhood_push_tokens?on_conflict=user_id", token, "POST",
@@ -120,7 +121,7 @@ internal object BrotherhoodApi {
 
     fun createInvitation(token: String): Pair<String, String> {
         val response = JSONObject(request(
-            "/functions/v1/invitation",
+            "/functions/v1/Invitation-",
             token,
             "POST",
             JSONObject().put("action", "create").toString()
@@ -136,5 +137,4 @@ internal object BrotherhoodApi {
             JSONObject().put("action", "redeem").put("code", code.trim().uppercase()).toString()
         )
     }
-
 }
