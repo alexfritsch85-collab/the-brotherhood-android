@@ -698,7 +698,7 @@ private fun InviteScreen(token: String, onBack: () -> Unit) {
                     error = null
                     scope.launch {
                         try {
-                            val created = withContext(Dispatchers.IO) { BrotherhoodApi.createInvitation(token) }
+                            val created = withContext(Dispatchers.IO) { BrotherhoodApi.createInvitationWithSession(context) }
                             code = created.first
                             expiresAt = created.second
                         } catch (e: Exception) {
@@ -818,6 +818,13 @@ private fun LoginScreen(context: Context, onSignedIn: (String) -> Unit) {
                         if (status in 200..299) {
                             val response = JSONObject(responseText)
                             resultToken = response.optString("access_token").takeIf { it.isNotBlank() }
+                            if (resultToken != null) {
+                                val refreshToken = response.optString("refresh_token").takeIf { it.isNotBlank() }
+                                if (refreshToken != null) authPrefs.edit()
+                                    .putString("access_token", resultToken)
+                                    .putString("refresh_token", refreshToken)
+                                    .apply()
+                            }
                             if (registering) {
                                 if (resultToken != null) {
                                     BrotherhoodApi.redeemInvitation(resultToken!!, inviteCode)
