@@ -1,0 +1,20 @@
+{
+  "project_info": {
+    "project_number": "331781723017",
+    "project_id": "the-brotherhood-c4e70",
+    "storage_bucket": "the-brotherhood-c4e70.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:331781723017:android:ebf8fafda84d0b369f8758",
+        "android_client_info": {
+          "package_name": "com.thebrotherhood.app"
+        }
+      },
+      "api_key": [{"current_key": "AIzaSyDJc5y5Kk8n7um_0Qnd5_X2Ig4XVbm8rgM"}],
+      "services": {"appinvite_service": {"other_platform_oauth_client": []}}
+    }
+  ],
+  "configuration_version": "1"
+}
