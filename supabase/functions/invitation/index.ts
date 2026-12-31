@@ -44,19 +44,19 @@ Deno.serve(async req => {
   try { payload = await req.json(); } catch { return json({ error: "Ungültige Anfrage" }, 400); }
 
   if (payload.action === "create") {
-    // Check/activate the caller through a SECURITY DEFINER RPC. This avoids
-    // relying on service-role table reads for membership authorization.
-    const { data: isActiveMember, error: membershipError } = await userClient.rpc(
-      "brotherhood_prepare_invitation_creator",
-    );
+    // Use the service-role client for the membership lookup. This avoids
+    // requiring a separately deployed RPC while still checking the caller ID.
+    const { data: membership, error: membershipError } = await admin
+      .from("brotherhood_members")
+      .select("user_id")
+      .eq("user_id", user.id)
+      .eq("access_status", "active")
+      .maybeSingle();
     if (membershipError) {
-      console.error("Invitation membership RPC failed:", membershipError);
-      return json({
-        error: "Mitgliederstatus konnte nicht geprüft werden",
-        detail: membershipError.message,
-      }, 500);
+      console.error("Invitation membership lookup failed:", membershipError);
+      return json({ error: "Mitgliederstatus konnte nicht geprüft werden", detail: membershipError.message }, 500);
     }
-    if (isActiveMember !== true) {
+    if (!membership) {
       return json({ error: "Nur aktive Mitglieder dürfen Einladungen erstellen" }, 403);
     }
 
